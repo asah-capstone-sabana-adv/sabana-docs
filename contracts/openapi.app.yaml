@@ -1226,6 +1226,268 @@ paths:
                     code: "COLLATERAL_REQUIRED"
                     message: "Jenis dokumen jaminan wajib diisi saat status diubah menjadi DIAMBIL"
 
+  /chat-extractions:
+    post:
+      summary: Ekstraksi draf pesanan dari percakapan chat WhatsApp
+      description: |
+        Menerima teks percakapan pelanggan (WhatsApp) dan mengekstrak entitas pemesanan (nama, tanggal ambil, durasi, dan daftar alat)
+        menggunakan microservice AI.
+        Hasil ekstraksi berupa draf pesanan untuk ditinjau oleh staf sebelum disimpan sebagai pesanan resmi.
+        Teks mentah percakapan tidak disimpan permanen maupun dilog pada basis data.
+      operationId: extractChatOrder
+      tags:
+        - ChatExtractions
+      x-feature: "Fitur 3"
+      x-subfeature: "3.2, 3.3"
+      x-priority: "P0"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatExtractionInput"
+            example:
+              chat_text: "Halo mas, mau sewa tenda dome kapasitas 4 orang buat tanggal 29 November sampai 1 Desember. Sama sleeping bag tebal 2 biji ya atas nama Siti Rahma 089876543210."
+      responses:
+        "200":
+          description: Draf pesanan sewa berhasil diekstrak oleh layanan AI.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/ChatExtractionData"
+              example:
+                data:
+                  draft:
+                    customer_name: "Siti Rahma"
+                    customer_phone: "089876543210"
+                    pickup_date: "2026-11-29"
+                    return_date: null
+                    mentioned_duration_days: 3
+                    notes: "Pelanggan menyebutkan sewa sampai 1 Desember"
+                    items:
+                      - raw_name: "tenda dome kapasitas 4 orang"
+                        item_id: "TND-01"
+                        matched_name: "Tenda Dome Kapasitas 4 Orang"
+                        size: "ALL"
+                        quantity: 1
+                        confidence: 0.95
+                        needs_review: false
+                        candidates: []
+                      - raw_name: "sleeping bag tebal"
+                        item_id: null
+                        matched_name: null
+                        size: "ALL"
+                        quantity: 2
+                        confidence: 0.65
+                        needs_review: true
+                        candidates:
+                          - item_id: "SLB-01"
+                            name: "Sleeping Bag Polar Bulu Tebal"
+                            confidence: 0.65
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "502":
+          description: Layanan AI memberikan respon tidak sesuai format.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_invalid_response:
+                  summary: Respon dari inferensi AI tidak valid
+                  value:
+                    code: "AI_INVALID_RESPONSE"
+                    message: "Layanan ekstraksi AI mengembalikan struktur respons yang tidak dikenali"
+        "503":
+          description: Layanan AI tidak dapat dijangkau atau kuota pemanggilan habis.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_unavailable:
+                  summary: Microservice AI sedang offline
+                  value:
+                    code: "AI_UNAVAILABLE"
+                    message: "Layanan microservice AI saat ini sedang tidak dapat dijangkau"
+                ai_quota_exceeded:
+                  summary: Batas kuota panggilan AI terlampaui
+                  value:
+                    code: "AI_QUOTA_EXCEEDED"
+                    message: "Batas pemanggilan layanan inferensi AI telah habis"
+        "504":
+          description: Batas waktu inferensi ekstraksi AI terlampaui (25 detik).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_timeout:
+                  summary: Pemanggilan inferensi LLM melebihi batas waktu
+                  value:
+                    code: "AI_TIMEOUT"
+                    message: "Batas waktu pemrosesan ekstraksi chat pada layanan AI terlampaui"
+
+  /recaps/daily:
+    get:
+      summary: Rekap harian operasional toko
+      description: |
+        Mengambil rekapitulasi operasional penyewaan harian untuk tanggal yang ditentukan (default tanggal hari ini zona waktu Asia/Jakarta).
+        Menampilkan ringkasan jumlah dan daftar pesanan terkelompok menjadi 4 kategori operasional:
+        * disiapkan: pesanan yang dijadwalkan diambil pada tanggal tersebut dan masih berstatus BOOKING.
+        * diambil: pesanan yang dijadwalkan diambil pada tanggal tersebut dan sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
+        * dikembalikan: pesanan yang dijadwalkan kembali pada tanggal tersebut dan sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
+        * terlambat: pesanan dengan tanggal rencana pengembalian telah lewat (sebelum tanggal rekap) dan masih berstatus DIAMBIL.
+        Pesanan dengan status BATAL tidak pernah dimasukkan ke dalam kelompok rekap harian.
+      operationId: getDailyRecap
+      tags:
+        - Recaps
+      x-feature: "Fitur 5"
+      x-subfeature: "5.1"
+      x-priority: "P0"
+      parameters:
+        - name: date
+          in: query
+          description: Tanggal acuan rekap operasional (YYYY-MM-DD, default hari ini di Jakarta).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-29"
+      responses:
+        "200":
+          description: Data rekap harian operasional toko berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DailyRecapData"
+              example:
+                data:
+                  date: "2026-11-29"
+                  summary:
+                    total_disiapkan: 1
+                    total_diambil: 1
+                    total_dikembalikan: 1
+                    total_terlambat: 1
+                  groups:
+                    disiapkan:
+                      - id: "ORD-20261129-001"
+                        source: "WALK_IN"
+                        status: "BOOKING"
+                        customer_name: "Budi Santoso"
+                        customer_phone: "081234567890"
+                        customer_origin: "JOGJA"
+                        pickup_date: "2026-11-29"
+                        return_date: "2026-11-30"
+                        total_quantity: 7
+                        items_count: 2
+                        total_cost: 175000
+                        is_overdue: false
+                        created_at: "2026-11-28T14:30:00Z"
+                    diambil:
+                      - id: "ORD-20261129-003"
+                        source: "WALK_IN"
+                        status: "DIAMBIL"
+                        customer_name: "Rian Hidayat"
+                        customer_phone: "081345678901"
+                        customer_origin: "JOGJA"
+                        pickup_date: "2026-11-29"
+                        return_date: "2026-12-01"
+                        total_quantity: 2
+                        items_count: 1
+                        total_cost: 240000
+                        is_overdue: false
+                        created_at: "2026-11-28T16:00:00Z"
+                    dikembalikan:
+                      - id: "ORD-20261127-005"
+                        source: "WHATSAPP"
+                        status: "DIKEMBALIKAN"
+                        customer_name: "Ahmad Fauzi"
+                        customer_phone: "081223344556"
+                        customer_origin: "LUAR_JOGJA"
+                        pickup_date: "2026-11-27"
+                        return_date: "2026-11-29"
+                        total_quantity: 4
+                        items_count: 2
+                        total_cost: 350000
+                        is_overdue: false
+                        created_at: "2026-11-26T10:00:00Z"
+                    terlambat:
+                      - id: "ORD-20261125-002"
+                        source: "WALK_IN"
+                        status: "DIAMBIL"
+                        customer_name: "Dewi Lestari"
+                        customer_phone: "081998877665"
+                        customer_origin: "JOGJA"
+                        pickup_date: "2026-11-25"
+                        return_date: "2026-11-28"
+                        total_quantity: 3
+                        items_count: 2
+                        total_cost: 175000
+                        is_overdue: true
+                        created_at: "2026-11-24T11:00:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /overview/stock-summary:
+    get:
+      summary: Ringkasan statistik cepat kondisi stok inventaris
+      description: |
+        Menyajikan metrik agregasi ketersediaan unit alat untuk widget dashboard utama toko:
+        * total_assets: Akumulasi seluruh total_stock alat aktif.
+        * total_rented: Akumulasi seluruh quantity alat pada pesanan yang sedang berstatus DIAMBIL.
+        * total_ready: max(0, jumlah available_stock seluruh alat aktif - total_rented).
+        Kondisi unit fisik alat kotor, dicuci, rusak, dan diperbaiki sudah terhitung di dalam available_stock alat sehingga tidak dikurangkan dua kali.
+        Field conditions bernilai null jika modul detail kondisi alat sedang tidak aktif.
+      operationId: getStockSummary
+      tags:
+        - Overview
+      x-feature: "Fitur 8"
+      x-subfeature: "8.1"
+      x-priority: "P0"
+      responses:
+        "200":
+          description: Data ringkasan kondisi stok berhasil dihitung.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/StockSummaryData"
+              examples:
+                default_summary:
+                  summary: Ringkasan kondisi stok inventaris toko
+                  value:
+                    data:
+                      total_assets: 320
+                      total_rented: 48
+                      total_ready: 257
+                      conditions:
+                        ready: 257
+                        dirty: 8
+                        in_washing: 4
+                        damaged: 2
+                        in_repair: 1
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2048,6 +2310,274 @@ components:
           maxLength: 255
           description: Catatan operasional perubahan status pesanan.
           example: "Alat diserahkan ke penyewa dan jaminan KTP diterima"
+
+    ChatExtractionInput:
+      type: object
+      description: Payload teks pesan percakapan chat untuk diekstrak oleh layanan AI.
+      required:
+        - chat_text
+      properties:
+        chat_text:
+          type: string
+          minLength: 10
+          maxLength: 8000
+          description: Teks percakapan utuh dari calon pelanggan (WhatsApp/Instagram).
+          example: "Halo mas, mau sewa tenda dome kapasitas 4 orang buat tanggal 29 November sampai 1 Desember. Sama sleeping bag tebal 2 biji ya atas nama Siti Rahma 089876543210."
+
+    CandidateItem:
+      type: object
+      description: Kandidat alat alternatif yang mendekati nama alat pada percakapan.
+      required:
+        - item_id
+        - name
+        - confidence
+      properties:
+        item_id:
+          type: string
+          description: Kode unik referensi alat sewa.
+          example: "SLB-01"
+        name:
+          type: string
+          description: Nama lengkap alat sewa.
+          example: "Sleeping Bag Polar Bulu Tebal"
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Skor tingkat keyakinan pencocokan teks algoritma AI (0.0 sampai 1.0).
+          example: 0.65
+
+    DraftOrderItem:
+      type: object
+      description: Baris rincian alat hasil inferensi ekstraksi AI.
+      required:
+        - raw_name
+        - size
+        - quantity
+        - confidence
+        - needs_review
+      properties:
+        raw_name:
+          type: string
+          description: Frasa atau nama alat asli yang tertulis pada teks chat pelanggan.
+          example: "tenda dome kapasitas 4 orang"
+        item_id:
+          type: string
+          nullable: true
+          description: Kode unik alat yang berhasil dicocokkan (null jika needs_review true).
+          example: "TND-01"
+        matched_name:
+          type: string
+          nullable: true
+          description: Nama resmi alat katalog yang cocok.
+          example: "Tenda Dome Kapasitas 4 Orang"
+        size:
+          type: string
+          nullable: true
+          description: Ukuran yang disebut pada teks chat (opsional/usulan, null jika tidak disebut).
+          example: "ALL"
+        quantity:
+          type: integer
+          minimum: 1
+          description: Jumlah kuantitas alat yang dipesan.
+          example: 1
+        confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          description: Skor tingkat keyakinan pencocokan.
+          example: 0.95
+        needs_review:
+          type: boolean
+          description: Menandakan staf kasir perlu memeriksa kecocokan alat secara manual.
+          example: false
+        candidates:
+          type: array
+          description: Daftar maksimal 3 opsi alat yang paling mendekati jika pencocokan belum pasti.
+          items:
+            $ref: "#/components/schemas/CandidateItem"
+
+    OrderDraft:
+      type: object
+      description: Struktur formulir draf pesanan hasil ekstraksi teks chat.
+      required:
+        - items
+      properties:
+        customer_name:
+          type: string
+          nullable: true
+          description: Nama pelanggan yang terdeteksi dari percakapan.
+          example: "Siti Rahma"
+        customer_phone:
+          type: string
+          nullable: true
+          description: Nomor kontak WhatsApp pelanggan yang terdeteksi.
+          example: "089876543210"
+        pickup_date:
+          type: string
+          format: date
+          nullable: true
+          description: Tanggal mulai sewa yang terdeteksi (YYYY-MM-DD).
+          example: "2026-11-29"
+        return_date:
+          type: string
+          format: date
+          nullable: true
+          description: Selalu null pada draf awal hasil AI, diisi atau dikonfirmasi staf kasir.
+          example: null
+        mentioned_duration_days:
+          type: integer
+          nullable: true
+          description: Durasi sewa hari yang disebut pelanggan pada chat sebagai data bantuan.
+          example: 3
+        notes:
+          type: string
+          nullable: true
+          description: Catatan konteks tambahan yang diekstrak dari percakapan.
+          example: "Pelanggan menyebutkan sewa sampai 1 Desember"
+        items:
+          type: array
+          description: Daftar alat yang teridentifikasi dari percakapan.
+          items:
+            $ref: "#/components/schemas/DraftOrderItem"
+
+    ChatExtractionData:
+      type: object
+      description: Wadah data respons draf ekstraksi chat AI.
+      required:
+        - draft
+      properties:
+        draft:
+          $ref: "#/components/schemas/OrderDraft"
+
+    DailyRecapSummary:
+      type: object
+      description: Statistik ringkasan jumlah pesanan per kategori operasional rekap harian.
+      required:
+        - total_disiapkan
+        - total_diambil
+        - total_dikembalikan
+        - total_terlambat
+      properties:
+        total_disiapkan:
+          type: integer
+          example: 1
+        total_diambil:
+          type: integer
+          example: 1
+        total_dikembalikan:
+          type: integer
+          example: 1
+        total_terlambat:
+          type: integer
+          example: 1
+
+    DailyRecapGroups:
+      type: object
+      description: Daftar pesanan yang dikelompokkan ke dalam empat kategori alur operasional toko.
+      required:
+        - disiapkan
+        - diambil
+        - dikembalikan
+        - terlambat
+      properties:
+        disiapkan:
+          type: array
+          description: Pesanan tanggal hari ini yang masih berstatus BOOKING untuk disiapkan staf.
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+        diambil:
+          type: array
+          description: Pesanan tanggal hari ini yang sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+        dikembalikan:
+          type: array
+          description: Pesanan yang rencana kembali hari ini (berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI).
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+        terlambat:
+          type: array
+          description: Pesanan yang melewati tanggal rencana pengembalian dan masih berstatus DIAMBIL.
+          items:
+            $ref: "#/components/schemas/OrderSummary"
+
+    DailyRecapData:
+      type: object
+      description: Data lengkap rekapitulasi operasional harian toko.
+      required:
+        - date
+        - summary
+        - groups
+      properties:
+        date:
+          type: string
+          format: date
+          example: "2026-11-29"
+        summary:
+          $ref: "#/components/schemas/DailyRecapSummary"
+        groups:
+          $ref: "#/components/schemas/DailyRecapGroups"
+
+    StockConditionsDetail:
+      type: object
+      description: Rincian sebaran unit alat fisik berdasarkan kategori kondisi.
+      required:
+        - ready
+        - dirty
+        - in_washing
+        - damaged
+        - in_repair
+      properties:
+        ready:
+          type: integer
+          description: Unit alat bersih dan siap disewakan.
+          example: 257
+        dirty:
+          type: integer
+          description: Unit alat kotor menunggu dicuci.
+          example: 8
+        in_washing:
+          type: integer
+          description: Unit alat sedang dalam proses pencucian atau penjemuran.
+          example: 4
+        damaged:
+          type: integer
+          description: Unit alat mengalami kerusakan fisik.
+          example: 2
+        in_repair:
+          type: integer
+          description: Unit alat sedang dalam penanganan teknisi reparasi.
+          example: 1
+
+    StockSummaryData:
+      type: object
+      description: Ringkasan metrik ketersediaan inventaris stok toko.
+      required:
+        - total_assets
+        - total_rented
+        - total_ready
+      properties:
+        total_assets:
+          type: integer
+          description: Akumulasi seluruh unit alat dari katalog alat aktif.
+          example: 320
+        total_rented:
+          type: integer
+          description: Total unit alat yang sedang berada di tangan penyewa (status DIAMBIL).
+          example: 48
+        total_ready:
+          type: integer
+          description: Unit siap sewa yang dihitung dari total available_stock dikurangi total_rented.
+          example: 257
+        conditions:
+          allOf:
+            - $ref: "#/components/schemas/StockConditionsDetail"
+          type: object
+          nullable: true
+          description: Rincian kondisi unit fisik alat (null jika modul kondisi belum aktif).
 
     # ==========================================
     # ERROR & METADATA SCHEMAS
