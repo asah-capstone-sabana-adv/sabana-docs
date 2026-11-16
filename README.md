@@ -7,7 +7,9 @@ keputusan, kontrak API, dan cara menjalankan seluruh sistem.
 - project-plan/ : rencana proyek
 - diagram/ : diagram sistem
 - keputusan.md : daftar keputusan dan alasannya
-- contracts/openapi.yaml : kontrak API antara backend dan layanan AI
+- contracts/openapi.app.yaml : kontrak API backend
+- contracts/openapi.ai-service.yaml : kontrak layanan AI
+
 - integration/ : compose untuk menjalankan semua layanan
 
 ## Menjalankan seluruh sistem
