@@ -1,0 +1,807 @@
+openapi: 3.0.3
+info:
+  title: API Admin Dashboard Sabana Adventure Jombor
+  version: 0.1.0
+  description: |
+    Spesifikasi REST API untuk Backend Express Admin Dashboard Sabana Adventure Jombor (Capstone Asah 2026, Tim A26-CS204).
+    Dokumen ini dirancang berdasarkan skema basis data Entitas Relasional Database yang telah dibuat oleh Tim Data Science.
+
+servers:
+  - url: http://localhost:8000/api/v1
+    description: Server pengembangan lokal Express
+
+tags:
+  - name: Meta
+    description: Informasi status layanan, health check, dan metadata versi API.
+  - name: Auth
+    description: Manajemen sesi pegawai toko (login, cek profil staf, logout).
+  - name: Items
+    description: Pengelolaan katalog alat luar ruang (CRUD alat dan kategori).
+  - name: Orders
+    description: Manajemen transaksi sewa alat luar ruang dan mesin status pesanan.
+  - name: ChatExtractions
+    description: Ekstraksi draf pesanan dari chat WhatsApp menggunakan microservice AI.
+  - name: Recaps
+    description: Rekap harian operasional toko (disiapkan, diambil, dikembalikan, terlambat).
+  - name: Overview
+    description: Ringkasan statistik cepat dan ringkasan kondisi stok di dashboard.
+  - name: StockConditions
+    description: Pencatatan dan transisi kondisi fisik alat (kotor, cuci, rusak, perbaikan).
+  - name: Estimates
+    description: Simulasi dan kalkulasi estimasi biaya sewa alat berdasarkan durasi hari sewa.
+  - name: Exports
+    description: Ekspor data pesanan sewa teranonimkan untuk analisis tim Data Science.
+  - name: Insights
+    description: Penyajian insight bisnis berbasis data yang dihasilkan oleh tim Data Science.
+  - name: PublicCatalog
+    description: Akses katalog alat publik dan pengajuan pesanan mandiri oleh pelanggan.
+
+security:
+  - bearerAuth: []
+
+paths: {}
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Autentikasi Bearer JWT untuk pegawai toko (berlaku global).
+        Header format: Authorization: Bearer <JWT>.
+    apiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
+      description: |
+        Autentikasi API Key melalui header X-API-Key: <API_KEY> untuk integrasi terproteksi khusus
+        (misalnya endpoint ekspor data pesanan anonim ke tim Data Science).
+
+  parameters:
+    page:
+      name: page
+      in: query
+      description: Nomor halaman data untuk paginasi (dimulai dari 1).
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+      example: 1
+
+    limit:
+      name: limit
+      in: query
+      description: Jumlah data per halaman (maksimal 100 data).
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+      example: 20
+
+    q:
+      name: q
+      in: query
+      description: Kata kunci pencarian teks bebas (misalnya nama alat atau nama pelanggan).
+      required: false
+      schema:
+        type: string
+        maxLength: 100
+      example: "Tenda"
+
+    X-Request-ID:
+      name: X-Request-ID
+      in: header
+      description: Identifier unik permintaan untuk pelacakan log terdistribusi (UUIDv4 direkomendasikan).
+      required: false
+      schema:
+        type: string
+        format: uuid
+      example: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+
+  schemas:
+    # ==========================================
+    # ENUM DEFINITIONS
+    # ==========================================
+    OrderStatus:
+      type: string
+      description: |
+        Status tahapan siklus hidup pesanan sewa (sesuai ERD v6):
+        * `BOOKING`: Pesanan telah dicatat (walk-in, WhatsApp, atau katalog publik).
+        * `DIAMBIL`: Alat telah diambil oleh penyewa dan jaminan identitas ditahan di kasir.
+        * `DIKEMBALIKAN`: Seluruh alat telah diserahkan kembali ke toko; jaminan fisik dikembalikan.
+        * `SELESAI`: Pesanan tuntas setelah seluruh kondisi barang dicek dan diselesaikan staf kasir.
+        * `BATAL`: Pesanan dibatalkan sebelum alat diambil (hanya dari status BOOKING).
+      enum:
+        - BOOKING
+        - DIAMBIL
+        - DIKEMBALIKAN
+        - SELESAI
+        - BATAL
+      example: BOOKING
+
+    OrderSource:
+      type: string
+      description: |
+        Kanal asal masuknya pesanan sewa:
+        * `WHATSAPP`: Pesanan masuk melalui percakapan chat WhatsApp.
+        * `INSTAGRAM`: Pesanan masuk melalui direct message Instagram.
+        * `WALK_IN`: Pelanggan datang langsung ke toko fisik.
+        * `LAINNYA`: Kanal pemesanan lainnya.
+        * `CATALOG`: Pengajuan pesanan mandiri oleh pelanggan dari katalog publik (P2).
+      enum:
+        - WHATSAPP
+        - INSTAGRAM
+        - WALK_IN
+        - LAINNYA
+        - CATALOG
+      example: WALK_IN
+
+    PaymentMethod:
+      type: string
+      description: |
+        Metode pembayaran yang dipilih oleh pelanggan (wajib dicatat):
+        * `TUNAI`: Pembayaran tunai fisik di kasir.
+        * `TRANSFER`: Pembayaran via transfer antar rekening bank.
+        * `QRIS`: Pembayaran digital melalui pindai kode QRIS toko.
+      enum:
+        - TUNAI
+        - TRANSFER
+        - QRIS
+      example: TUNAI
+
+    CustomerOrigin:
+      type: string
+      description: |
+        Kategori asal domisili wilayah pelanggan:
+        * `JOGJA`: Pelanggan berdomisili di dalam wilayah Daerah Istimewa Yogyakarta.
+        * `LUAR_JOGJA`: Pelanggan berasal dari luar wilayah Yogyakarta.
+      enum:
+        - JOGJA
+        - LUAR_JOGJA
+      example: JOGJA
+
+    CollateralType:
+      type: string
+      description: |
+        Jenis dokumen identitas fisik yang dijadikan jaminan sewa:
+        * `KTP`: Kartu Tanda Penduduk.
+        * `SIM`: Surat Izin Mengemudi.
+        * `KTM`: Kartu Tanda Mahasiswa.
+        * `LAINNYA`: Dokumen resmi lainnya (Paspor, Kartu Keluarga, dll).
+      enum:
+        - KTP
+        - SIM
+        - KTM
+        - LAINNYA
+      example: KTP
+
+    CollateralStatus:
+      type: string
+      description: |
+        Status fisik dokumen jaminan sewa:
+        * `DITAHAN`: Dokumen jaminan sedang disimpan di brankas/kasir toko selama masa sewa.
+        * `DIKEMBALIKAN`: Dokumen jaminan telah diserahkan kembali kepada pelanggan saat pengembalian alat.
+      enum:
+        - DITAHAN
+        - DIKEMBALIKAN
+      example: DITAHAN
+
+    ItemCondition:
+      type: string
+      description: |
+        Klasifikasi kondisi fisik unit alat luar ruang:
+        * `READY`: Kondisi bersih, prima, dan siap disewakan kepada pelanggan.
+        * `KOTOR`: Unit alat kotor setelah pemakaian dan mengantre untuk dicuci.
+        * `DICUCI`: Unit alat sedang dalam proses pencucian atau penjemuran.
+        * `RUSAK`: Unit alat mengalami kerusakan fisik dan mengantre untuk diperbaiki.
+        * `DIPERBAIKI`: Unit alat sedang dalam penanganan reparasi teknisi.
+      enum:
+        - READY
+        - KOTOR
+        - DICUCI
+        - RUSAK
+        - DIPERBAIKI
+      example: READY
+
+    # ==========================================
+    # CORE ENTITY SCHEMAS
+    # ==========================================
+    Item:
+      type: object
+      description: Entitas data katalog unit alat luar ruang Sabana Adventure.
+      required:
+        - item_id
+        - name
+        - category
+        - price_per_day
+        - total_stock
+        - available_stock
+        - is_active
+        - created_at
+        - updated_at
+      properties:
+        item_id:
+          type: string
+          maxLength: 20
+          description: Kode unik alat luar ruang (mengikuti kode ERD v6).
+          example: "TND-01"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nama lengkap alat sewa.
+          example: "Tenda Dome Kapasitas 4 Orang"
+        category:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: Nama kategori kelompok alat.
+          example: "Tenda"
+        capacity:
+          type: string
+          nullable: true
+          maxLength: 30
+          description: Deskripsi kapasitas atau ukuran unit alat (boleh null bila tidak relevan).
+          example: "4 Orang"
+        price_per_day:
+          type: integer
+          minimum: 0
+          description: Tarif sewa harian paket 2H1M dalam satuan integer rupiah (dihitung 1 hari sewa).
+          example: 50000
+        price_3day:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Tarif sewa paket 3H2M dalam satuan integer rupiah (null jika tidak ada harga paket khusus).
+          example: 120000
+        total_stock:
+          type: integer
+          minimum: 0
+          description: Total seluruh unit fisik alat yang dimiliki oleh inventaris toko.
+          example: 15
+        available_stock:
+          type: integer
+          readOnly: true
+          description: |
+            Jumlah stok siap pakai (read-only): total_stock dikurangi akumulasi unit kotor, dicuci, rusak, dan diperbaiki.
+          example: 12
+        is_active:
+          type: boolean
+          description: Status keaktifan alat. False menandakan alat telah dihapus secara lunak (soft delete).
+          example: true
+        created_at:
+          type: string
+          format: date-time
+          description: Waktu pencatatan alat ke dalam sistem (UTC).
+          example: "2026-11-01T08:00:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Waktu terakhir data alat diperbarui (UTC).
+          example: "2026-11-14T09:30:00Z"
+
+    OrderItem:
+      type: object
+      description: Baris rincian item alat yang disewa di dalam suatu pesanan.
+      required:
+        - item_id
+        - quantity
+      properties:
+        id:
+          type: integer
+          readOnly: true
+          description: ID unik baris item pesanan (dihasilkan oleh database).
+          example: 1
+        item_id:
+          type: string
+          maxLength: 20
+          description: Kode referensi alat yang disewa (harus aktif dan valid).
+          example: "TND-01"
+        item_name:
+          type: string
+          readOnly: true
+          maxLength: 100
+          description: Nama alat luar ruang (diisi otomatis oleh server).
+          example: "Tenda Dome Kapasitas 4 Orang"
+        size:
+          type: string
+          maxLength: 20
+          default: "ALL"
+          description: Ukuran spesifik alat (default "ALL", contoh untuk sepatu/carrier).
+          example: "ALL"
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 999
+          description: Jumlah unit alat yang disewa.
+          example: 2
+        subtotal:
+          type: integer
+          readOnly: true
+          minimum: 0
+          description: Nilai subtotal biaya sewa baris item dalam integer rupiah (dihitung otomatis oleh server).
+          example: 100000
+        note:
+          type: string
+          nullable: true
+          maxLength: 200
+          description: Catatan tambahan khusus untuk baris alat ini (misal preferensi warna).
+          example: "warna biru"
+
+    Collateral:
+      type: object
+      description: Data dokumen identitas fisik yang ditahan kasir sebagai jaminan sewa alat.
+      required:
+        - type
+        - status
+      properties:
+        type:
+          $ref: "#/components/schemas/CollateralType"
+        status:
+          $ref: "#/components/schemas/CollateralStatus"
+        note:
+          type: string
+          nullable: true
+          maxLength: 150
+          description: Catatan tambahan verifikasi jaminan fisik oleh kasir.
+          example: "KTP asli ditahan di kasir"
+
+    Order:
+      type: object
+      description: Entitas lengkap pesanan penyewaan alat luar ruang Sabana Adventure.
+      required:
+        - id
+        - customer_id
+        - customer_name
+        - customer_phone
+        - customer_origin
+        - source
+        - status
+        - pickup_date
+        - return_date
+        - rental_days
+        - payment_method
+        - total_cost
+        - items
+        - is_overdue
+        - status_history
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          maxLength: 30
+          description: Kode unik pesanan sewa (dibuat oleh backend, bukan UUID).
+          example: "ORD-20261129-001"
+        customer_id:
+          type: string
+          maxLength: 20
+          description: ID unik pelanggan pemesan (dibuat atau ditemukan backend via nomor WhatsApp).
+          example: "CUST-001"
+        customer_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nama lengkap pelanggan pemesan.
+          example: "Budi Santoso"
+        customer_phone:
+          type: string
+          description: Nomor kontak WhatsApp pelanggan Indonesia (wajib).
+          example: "081234567890"
+        customer_origin:
+          $ref: "#/components/schemas/CustomerOrigin"
+        source:
+          $ref: "#/components/schemas/OrderSource"
+        status:
+          $ref: "#/components/schemas/OrderStatus"
+        pickup_date:
+          type: string
+          format: date
+          description: Tanggal pengambilan alat sewa (YYYY-MM-DD).
+          example: "2026-11-29"
+        return_date:
+          type: string
+          format: date
+          description: Tanggal rencana pengembalian alat (YYYY-MM-DD, tidak boleh sebelum pickup_date).
+          example: "2026-11-30"
+        rental_days:
+          type: integer
+          description: Durasi sewa hari kalender inklusif (return_date - pickup_date + 1).
+          example: 2
+        payment_method:
+          $ref: "#/components/schemas/PaymentMethod"
+        total_cost:
+          type: integer
+          minimum: 0
+          description: Total estimasi biaya sewa dalam integer rupiah (dihitung otomatis oleh server).
+          example: 250000
+        items:
+          type: array
+          minItems: 1
+          maxItems: 100
+          description: Daftar baris alat yang disewa.
+          items:
+            $ref: "#/components/schemas/OrderItem"
+        notes:
+          type: string
+          nullable: true
+          maxLength: 500
+          description: Catatan tambahan umum pesanan sewa.
+          example: "Ambil sore hari sekitar jam 16.00"
+        collateral:
+          allOf:
+            - $ref: "#/components/schemas/Collateral"
+          type: object
+          nullable: true
+          description: Data jaminan identitas (null selama status BOOKING, wajib saat DIAMBIL).
+        is_overdue:
+          type: boolean
+          description: True jika pesanan melewati tanggal rencana kembali dan masih berstatus DIAMBIL.
+          example: false
+        status_history:
+          type: array
+          description: Jejak kronologis riwayat perubahan status pesanan.
+          items:
+            $ref: "#/components/schemas/StatusHistoryEntry"
+        created_at:
+          type: string
+          format: date-time
+          description: Waktu pencatatan pesanan (setara tanggal booking, disimpan dalam UTC).
+          example: "2026-11-28T14:30:00Z"
+        updated_at:
+          type: string
+          format: date-time
+          description: Waktu terakhir data pesanan diperbarui (UTC).
+          example: "2026-11-28T14:30:00Z"
+
+    OrderSummary:
+      type: object
+      description: Ringkasan data pesanan untuk tampilan tabel daftar pesanan.
+      required:
+        - id
+        - source
+        - status
+        - customer_name
+        - customer_phone
+        - customer_origin
+        - pickup_date
+        - return_date
+        - total_quantity
+        - items_count
+        - total_cost
+        - is_overdue
+        - created_at
+      properties:
+        id:
+          type: string
+          description: Kode unik pesanan sewa.
+          example: "ORD-20261129-001"
+        source:
+          $ref: "#/components/schemas/OrderSource"
+        status:
+          $ref: "#/components/schemas/OrderStatus"
+        customer_name:
+          type: string
+          example: "Budi Santoso"
+        customer_phone:
+          type: string
+          example: "081234567890"
+        customer_origin:
+          $ref: "#/components/schemas/CustomerOrigin"
+        pickup_date:
+          type: string
+          format: date
+          example: "2026-11-29"
+        return_date:
+          type: string
+          format: date
+          example: "2026-11-30"
+        total_quantity:
+          type: integer
+          description: Total akumulasi seluruh kuantitas unit alat dalam pesanan.
+          example: 7
+        items_count:
+          type: integer
+          description: Jumlah variasi baris item alat unik dalam pesanan.
+          example: 2
+        total_cost:
+          type: integer
+          description: Total biaya sewa pesanan dalam integer rupiah.
+          example: 250000
+        is_overdue:
+          type: boolean
+          example: false
+        created_at:
+          type: string
+          format: date-time
+          example: "2026-11-28T14:30:00Z"
+
+    StatusHistoryEntry:
+      type: object
+      description: Catatan riwayat audit perpindahan status pesanan.
+      required:
+        - status
+        - changed_at
+        - changed_by
+      properties:
+        status:
+          $ref: "#/components/schemas/OrderStatus"
+        changed_at:
+          type: string
+          format: date-time
+          description: Waktu terjadinya perpindahan status (UTC).
+          example: "2026-11-29T09:00:00Z"
+        changed_by:
+          type: string
+          description: Username staf kasir yang melakukan perubahan status pesanan.
+          example: "pegawai1"
+        note:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: Catatan tambahan terkait perubahan status.
+          example: "Alat diserahkan ke penyewa dan jaminan KTP diterima"
+
+    # ==========================================
+    # ERROR & METADATA SCHEMAS
+    # ==========================================
+    ErrorDetail:
+      type: object
+      description: Rincian spesifik kesalahan validasi pada field tertentu.
+      required:
+        - code
+        - message
+      properties:
+        field:
+          type: string
+          nullable: true
+          description: Nama field atau path JSON yang mengalami galat validasi.
+          example: "items[0].quantity"
+        code:
+          type: string
+          description: Kode galat rinci spesifik mesin (misal DUPLICATE_LINE, OUT_OF_RANGE).
+          example: "DUPLICATE_LINE"
+        message:
+          type: string
+          description: Penjelasan galat yang ramah dibaca manusia dalam Bahasa Indonesia.
+          example: "Kombinasi item_id dan ukuran tidak boleh duplikat dalam satu pesanan"
+
+    Error:
+      type: object
+      description: Format standar pembungkus galat respon API Sabana Adventure.
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          description: Kode galat utama tingkat tinggi dalam UPPER_SNAKE_CASE.
+          example: "VALIDATION_ERROR"
+        message:
+          type: string
+          description: Ringkasan pesan kesalahan dalam Bahasa Indonesia.
+          example: "Data permintaan tidak valid"
+        details:
+          type: array
+          description: Daftar rincian galat field (opsional, terutama pada error 422).
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+
+    PaginationMeta:
+      type: object
+      description: Metadata navigasi pembagian halaman data (paginasi).
+      required:
+        - page
+        - limit
+        - total_items
+        - total_pages
+      properties:
+        page:
+          type: integer
+          description: Halaman data saat ini.
+          example: 1
+        limit:
+          type: integer
+          description: Batas maksimal data yang ditampilkan per halaman.
+          example: 20
+        total_items:
+          type: integer
+          description: Total keseluruhan data yang cocok dengan kriteria filter.
+          example: 45
+        total_pages:
+          type: integer
+          description: Jumlah total halaman data yang tersedia.
+          example: 3
+
+  # ==========================================
+  # SHARED ERROR RESPONSES
+  # ==========================================
+  responses:
+    BadRequest:
+      description: Format payload permintaan rusak atau sintaksis JSON tidak valid (HTTP 400).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "BAD_REQUEST"
+            message: "Format JSON permintaan rusak atau tidak dapat diuraikan"
+
+    Unauthorized:
+      description: Kredensial autentikasi Bearer JWT tidak valid atau sesi telah kedaluwarsa (HTTP 401).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            missing_or_invalid_token:
+              summary: Token JWT tidak ditemukan atau tanda tangan kriptografi tidak valid
+              value:
+                code: "UNAUTHORIZED"
+                message: "Akses ditolak: token autentikasi tidak valid atau tidak disediakan"
+            token_expired:
+              summary: Masa berlaku token JWT telah habis
+              value:
+                code: "TOKEN_EXPIRED"
+                message: "Sesi login Anda telah berakhir, silakan login kembali"
+
+    Forbidden:
+      description: Autentikasi valid tetapi akses ditolak karena hak akses tidak mencukupi (HTTP 403).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "FORBIDDEN"
+            message: "Anda tidak memiliki izin untuk mengakses sumber daya ini"
+
+    NotFound:
+      description: Entitas sumber daya yang diminta tidak ditemukan dalam basis data (HTTP 404).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            item_not_found:
+              summary: Kode alat sewa tidak ditemukan
+              value:
+                code: "ITEM_NOT_FOUND"
+                message: "Data alat dengan ID yang diminta tidak ditemukan"
+            order_not_found:
+              summary: Kode pesanan sewa tidak ditemukan
+              value:
+                code: "ORDER_NOT_FOUND"
+                message: "Pesanan dengan ID yang diminta tidak ditemukan"
+
+    Conflict:
+      description: Konflik kondisi status atau pelanggaran aturan transisi mesin status (HTTP 409).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            invalid_status_transition:
+              summary: Pelanggaran transisi urutan mesin status pesanan sewa
+              value:
+                code: "INVALID_STATUS_TRANSITION"
+                message: "Perpindahan status pesanan dari BOOKING ke DIKEMBALIKAN tidak diperbolehkan"
+            order_not_editable:
+              summary: Pesanan tidak dapat diedit karena status bukan BOOKING
+              value:
+                code: "ORDER_NOT_EDITABLE"
+                message: "Koreksi data pesanan hanya diperbolehkan saat pesanan berstatus BOOKING"
+            order_not_returned:
+              summary: Kondisi fisik barang dicatat saat status belum DIKEMBALIKAN
+              value:
+                code: "ORDER_NOT_RETURNED"
+                message: "Pencatatan kondisi barang hanya dapat dilakukan saat pesanan berstatus DIKEMBALIKAN"
+
+    UnprocessableEntity:
+      description: Galat validasi semantik payload data masukan bisnis (HTTP 422).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            validation_error_general:
+              summary: Galat validasi field umum (telepon, asal wilayah, atau metode bayar kosong)
+              value:
+                code: "VALIDATION_ERROR"
+                message: "Data pemesanan tidak memenuhi ketentuan validasi"
+                details:
+                  - field: "customer_phone"
+                    code: "REQUIRED"
+                    message: "Nomor WhatsApp pelanggan wajib diisi"
+                  - field: "customer_origin"
+                    code: "REQUIRED"
+                    message: "Asal wilayah pelanggan wajib diisi (JOGJA atau LUAR_JOGJA)"
+            duplicate_line:
+              summary: Kombinasi item_id dan ukuran duplikat dalam satu pesanan
+              value:
+                code: "VALIDATION_ERROR"
+                message: "Terdapat item duplikat pada baris pesanan"
+                details:
+                  - field: "items[1]"
+                    code: "DUPLICATE_LINE"
+                    message: "Kombinasi alat TND-01 dengan ukuran ALL sudah ada pada baris sebelumnya"
+            return_before_pickup:
+              summary: Tanggal kembali lebih awal daripada tanggal ambil
+              value:
+                code: "VALIDATION_ERROR"
+                message: "Rentang tanggal sewa tidak logis"
+                details:
+                  - field: "return_date"
+                    code: "RETURN_BEFORE_PICKUP"
+                    message: "Tanggal pengembalian tidak boleh lebih awal daripada tanggal pengambilan"
+            collateral_required:
+              summary: Menuju status DIAMBIL tanpa mencantumkan jaminan fisik
+              value:
+                code: "VALIDATION_ERROR"
+                message: "Jaminan identitas fisik wajib dicatat saat alat diambil penyewa"
+                details:
+                  - field: "collateral.type"
+                    code: "COLLATERAL_REQUIRED"
+                    message: "Jenis dokumen jaminan wajib diisi saat status diubah menjadi DIAMBIL"
+
+    RateLimited:
+      description: Jumlah permintaan melebihi kuota laju yang diperbolehkan (HTTP 429).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "RATE_LIMITED"
+            message: "Terlalu banyak permintaan dalam waktu singkat, silakan coba lagi beberapa saat lagi"
+
+    InternalServerError:
+      description: Terjadi kegagalan internal tak terduga pada server aplikasi (HTTP 500).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            code: "INTERNAL_SERVER_ERROR"
+            message: "Terjadi kesalahan internal pada sistem server aplikasi"
+
+    BadGateway:
+      description: Server perantara menerima respons tidak valid dari upstream service (HTTP 502).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            ai_invalid_response:
+              summary: Layanan AI mengembalikan format respons yang tidak sesuai kontrak
+              value:
+                code: "AI_INVALID_RESPONSE"
+                message: "Layanan ekstraksi AI mengembalikan struktur respons yang tidak dikenali"
+
+    ServiceUnavailable:
+      description: Layanan sementara tidak tersedia atau upstream sedang offline (HTTP 503).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            ai_unavailable:
+              summary: Microservice AI Python sedang tidak dapat dihubungi
+              value:
+                code: "AI_UNAVAILABLE"
+                message: "Layanan microservice AI saat ini sedang tidak dapat dijangkau"
+
+    GatewayTimeout:
+      description: Batas waktu tunggu pemanggilan ke upstream service terlampaui (HTTP 504).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          examples:
+            ai_timeout:
+              summary: Pemanggilan inferensi LLM AI melebihi batas waktu (25 detik)
+              value:
+                code: "AI_TIMEOUT"
+                message: "Batas waktu pemrosesan ekstraksi chat pada layanan AI terlampaui"
