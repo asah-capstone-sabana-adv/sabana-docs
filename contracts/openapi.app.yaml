@@ -39,7 +39,586 @@ tags:
 security:
   - bearerAuth: []
 
-paths: {}
+paths:
+  /health:
+    get:
+      summary: Pemeriksaan kesehatan layanan backend dan koneksi database
+      description: |
+        Endpoint pemeriksaan kesehatan sistem tanpa autentikasi. Digunakan oleh probe load balancer,
+        tim monitoring, dan pengecekan uptime operasional.
+      operationId: getHealth
+      tags:
+        - Meta
+      x-feature: "Fitur 9.5"
+      x-subfeature: "Health Check"
+      x-priority: "P0"
+      security: []
+      responses:
+        "200":
+          description: Layanan dan koneksi database beroperasi normal.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - timestamp
+                  - database
+                properties:
+                  status:
+                    type: string
+                    example: "UP"
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: "2026-11-29T10:00:00Z"
+                  database:
+                    type: string
+                    example: "CONNECTED"
+              example:
+                status: "UP"
+                timestamp: "2026-11-29T10:00:00Z"
+                database: "CONNECTED"
+        "503":
+          description: Layanan mengalami degradasi atau koneksi basis data terputus.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - timestamp
+                  - database
+                properties:
+                  status:
+                    type: string
+                    example: "DOWN"
+                  timestamp:
+                    type: string
+                    format: date-time
+                    example: "2026-11-29T10:00:00Z"
+                  database:
+                    type: string
+                    example: "DISCONNECTED"
+              example:
+                status: "DOWN"
+                timestamp: "2026-11-29T10:00:00Z"
+                database: "DISCONNECTED"
+
+  /auth/login:
+    post:
+      summary: Masuk ke sistem (login staf kasir)
+      description: |
+        Autentikasi akun staf pegawai toko menggunakan username dan password.
+        Mengembalikan token Bearer JWT dengan masa berlaku 8 jam (DEC-09) untuk mengakses endpoint terproteksi.
+      operationId: login
+      tags:
+        - Auth
+      x-feature: "Fitur 1"
+      x-subfeature: "1.1"
+      x-priority: "P0"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginInput"
+            example:
+              username: "pegawai1"
+              password: "<PASSWORD>"
+      responses:
+        "200":
+          description: Kredensial valid, sesi login berhasil dibuat.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Login berhasil"
+                  data:
+                    $ref: "#/components/schemas/AuthData"
+              example:
+                message: "Login berhasil"
+                data:
+                  token: "<JWT>"
+                  expires_in: 28800
+                  user:
+                    id: 1
+                    username: "pegawai1"
+                    name: "Fariz Staf Toko"
+                    role: "STAFF"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Kredensial username atau kata sandi tidak cocok.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "INVALID_CREDENTIALS"
+                message: "Username atau password salah"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /auth/me:
+    get:
+      summary: Cek profil pengguna staf yang sedang aktif
+      description: |
+        Mengambil data profil staf yang sedang login berdasarkan Bearer JWT pada header Authorization.
+      operationId: getCurrentUser
+      tags:
+        - Auth
+      x-feature: "Fitur 1"
+      x-subfeature: "1.1"
+      x-priority: "P0"
+      responses:
+        "200":
+          description: Informasi profil pengguna staf yang sedang terotentikasi.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/User"
+              example:
+                data:
+                  id: 1
+                  username: "pegawai1"
+                  name: "Fariz Staf Toko"
+                  role: "STAFF"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /auth/logout:
+    post:
+      summary: Keluar dari sistem (logout staf)
+      description: |
+        Mengakhiri sesi staf pegawai. Sisi klien menghapus token dari penyimpanan lokal.
+      operationId: logout
+      tags:
+        - Auth
+      x-feature: "Fitur 1"
+      x-subfeature: "1.2"
+      x-priority: "P0"
+      responses:
+        "200":
+          description: Sesi berhasil ditutup.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                properties:
+                  message:
+                    type: string
+                    example: "Logout berhasil"
+              example:
+                message: "Logout berhasil"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /items:
+    get:
+      summary: Daftar katalog alat sewa
+      description: |
+        Mengambil daftar inventaris katalog alat sewa luar ruang dengan dukungan paginasi, pencarian teks bebas (q),
+        filter kategori, dan status keaktifan alat.
+        Response wajib memuat meta.catalog_version yang diturunkan dari updated_at terbaru seluruh alat (DEC-11).
+      operationId: getItems
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.1"
+      x-priority: "P0"
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+        - $ref: "#/components/parameters/q"
+        - name: category
+          in: query
+          description: Filter berdasarkan nama kategori alat (misal Tenda atau Sleeping Bag).
+          required: false
+          schema:
+            type: string
+            maxLength: 50
+          example: "Tenda"
+        - name: is_active
+          in: query
+          description: Filter status keaktifan alat (default true untuk alat aktif saja).
+          required: false
+          schema:
+            type: boolean
+            default: true
+          example: true
+      responses:
+        "200":
+          description: Berhasil mengambil daftar alat katalog.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - pagination
+                  - meta
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Item"
+                  pagination:
+                    $ref: "#/components/schemas/PaginationMeta"
+                  meta:
+                    type: object
+                    required:
+                      - catalog_version
+                    properties:
+                      catalog_version:
+                        type: string
+                        format: date-time
+                        description: Waktu pembaruan data alat terbaru sebagai acuan versi katalog.
+                        example: "2026-11-14T09:30:00Z"
+              example:
+                data:
+                  - item_id: "TND-01"
+                    name: "Tenda Dome Kapasitas 4 Orang"
+                    category: "Tenda"
+                    capacity: "4 Orang"
+                    price_per_day: 50000
+                    price_3day: 120000
+                    total_stock: 15
+                    available_stock: 12
+                    is_active: true
+                    created_at: "2026-11-01T08:00:00Z"
+                    updated_at: "2026-11-14T09:30:00Z"
+                  - item_id: "SLB-01"
+                    name: "Sleeping Bag Polar Bulu Tebal"
+                    category: "Sleeping Bag"
+                    capacity: null
+                    price_per_day: 15000
+                    price_3day: 35000
+                    total_stock: 30
+                    available_stock: 25
+                    is_active: true
+                    created_at: "2026-11-01T08:00:00Z"
+                    updated_at: "2026-11-14T09:30:00Z"
+                pagination:
+                  page: 1
+                  limit: 20
+                  total_items: 2
+                  total_pages: 1
+                meta:
+                  catalog_version: "2026-11-14T09:30:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+    post:
+      summary: Tambah alat baru ke dalam katalog inventaris
+      description: |
+        Menambahkan unit alat sewa baru. Jika kategori belum ada pada basis data, server otomatis membuat kategori baru (find-or-create).
+        Kode item_id opsional; jika dikosongkan, server akan men-generate kode unik secara otomatis (DEC-14).
+      operationId: createItem
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.4"
+      x-priority: "P0"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ItemCreateInput"
+            example:
+              item_id: "TND-01"
+              name: "Tenda Dome Kapasitas 4 Orang"
+              category: "Tenda"
+              capacity: "4 Orang"
+              price_per_day: 50000
+              price_3day: 120000
+              total_stock: 15
+      responses:
+        "201":
+          description: Alat baru berhasil ditambahkan ke inventaris.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Alat berhasil ditambahkan"
+                  data:
+                    $ref: "#/components/schemas/Item"
+              example:
+                message: "Alat berhasil ditambahkan"
+                data:
+                  item_id: "TND-01"
+                  name: "Tenda Dome Kapasitas 4 Orang"
+                  category: "Tenda"
+                  capacity: "4 Orang"
+                  price_per_day: 50000
+                  price_3day: 120000
+                  total_stock: 15
+                  available_stock: 15
+                  is_active: true
+                  created_at: "2026-11-15T13:00:00Z"
+                  updated_at: "2026-11-15T13:00:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "409":
+          description: Kode item_id sudah terdaftar pada inventaris toko.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "ITEM_ALREADY_EXISTS"
+                message: "Alat dengan kode TND-01 sudah ada"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /items/categories:
+    get:
+      summary: Daftar seluruh nama kategori alat yang ada
+      description: |
+        Mengambil daftar seluruh kategori alat luar ruang aktif untuk kebutuhan dropdown filter pada antarmuka.
+      operationId: getItemCategories
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.2"
+      x-priority: "P0"
+      responses:
+        "200":
+          description: Daftar kategori alat berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: string
+                    example: ["Tenda", "Sleeping Bag", "Carrier", "Penerangan", "Peralatan Masak", "Sepatu"]
+              example:
+                data:
+                  - "Tenda"
+                  - "Sleeping Bag"
+                  - "Carrier"
+                  - "Penerangan"
+                  - "Peralatan Masak"
+                  - "Sepatu"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /items/{item_id}:
+    get:
+      summary: Ambil detail lengkap suatu alat berdasarkan item_id
+      description: |
+        Mendapatkan informasi detail spesifikasi, harga sewa, dan status ketersediaan unit alat berdasarkan ID.
+      operationId: getItemById
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.1"
+      x-priority: "P0"
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          description: Kode unik alat luar ruang (contoh TND-01).
+          schema:
+            type: string
+            maxLength: 20
+          example: "TND-01"
+      responses:
+        "200":
+          description: Detail alat berhasil ditemukan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/Item"
+              example:
+                data:
+                  item_id: "TND-01"
+                  name: "Tenda Dome Kapasitas 4 Orang"
+                  category: "Tenda"
+                  capacity: "4 Orang"
+                  price_per_day: 50000
+                  price_3day: 120000
+                  total_stock: 15
+                  available_stock: 12
+                  is_active: true
+                  created_at: "2026-11-01T08:00:00Z"
+                  updated_at: "2026-11-14T09:30:00Z"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+    patch:
+      summary: Perbarui data atau stok alat sewa
+      description: |
+        Memperbarui atribut alat (nama, kategori, kapasitas, harga, stok total, atau keaktifan).
+        Jika pembaruan menurunkan total_stock di bawah akumulasi stok kotor, dicuci, rusak, dan diperbaiki, server menolak dengan error 422 OUT_OF_RANGE (Bagian 2.3).
+      operationId: updateItem
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.3"
+      x-priority: "P0"
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          description: Kode unik alat yang akan diperbarui.
+          schema:
+            type: string
+            maxLength: 20
+          example: "TND-01"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ItemUpdateInput"
+            example:
+              price_per_day: 55000
+              total_stock: 18
+      responses:
+        "200":
+          description: Data alat berhasil diperbarui.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Data alat berhasil diperbarui"
+                  data:
+                    $ref: "#/components/schemas/Item"
+              example:
+                message: "Data alat berhasil diperbarui"
+                data:
+                  item_id: "TND-01"
+                  name: "Tenda Dome Kapasitas 4 Orang"
+                  category: "Tenda"
+                  capacity: "4 Orang"
+                  price_per_day: 55000
+                  price_3day: 120000
+                  total_stock: 18
+                  available_stock: 15
+                  is_active: true
+                  created_at: "2026-11-01T08:00:00Z"
+                  updated_at: "2026-11-15T13:10:00Z"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          description: Validasi gagal atau total_stock diturunkan di bawah jumlah alat yang sedang tidak siap pakai.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                stock_out_of_range:
+                  summary: total_stock lebih kecil daripada akumulasi unit kotor dan rusak
+                  value:
+                    code: "VALIDATION_ERROR"
+                    message: "Total stok tidak boleh lebih kecil dari unit alat yang sedang dalam kondisi kotor/rusak/perbaikan"
+                    details:
+                      - field: "total_stock"
+                        code: "OUT_OF_RANGE"
+                        message: "Total stok minimal adalah 3 unit karena saat ini ada 2 unit kotor dan 1 unit rusak"
+
+    delete:
+      summary: Nonaktifkan alat dari katalog (soft delete)
+      description: |
+        Menonaktifkan alat dari katalog publik dan form pemesanan dengan mengubah is_active menjadi false (soft delete).
+        Alat yang dinonaktifkan tetap tersimpan pada database untuk menjaga integritas riwayat pesanan sewa masa lalu.
+      operationId: deleteItem
+      tags:
+        - Items
+      x-feature: "Fitur 6"
+      x-subfeature: "6.3"
+      x-priority: "P0"
+      parameters:
+        - name: item_id
+          in: path
+          required: true
+          description: Kode unik alat yang akan dinonaktifkan.
+          schema:
+            type: string
+            maxLength: 20
+          example: "TND-01"
+      responses:
+        "200":
+          description: Alat berhasil dinonaktifkan secara lunak (soft delete).
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Alat berhasil dinonaktifkan"
+                  data:
+                    type: object
+                    required:
+                      - item_id
+                      - is_active
+                    properties:
+                      item_id:
+                        type: string
+                        example: "TND-01"
+                      is_active:
+                        type: boolean
+                        example: false
+              example:
+                message: "Alat berhasil dinonaktifkan"
+                data:
+                  item_id: "TND-01"
+                  is_active: false
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
 
 components:
   securitySchemes:
@@ -545,6 +1124,162 @@ components:
           maxLength: 255
           description: Catatan tambahan terkait perubahan status.
           example: "Alat diserahkan ke penyewa dan jaminan KTP diterima"
+
+    LoginInput:
+      type: object
+      description: Payload kredensial masuk untuk staf kasir toko.
+      required:
+        - username
+        - password
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          description: Username staf kasir terdaftar.
+          example: "pegawai1"
+        password:
+          type: string
+          minLength: 6
+          description: Kata sandi akun staf kasir.
+          example: "<PASSWORD>"
+
+    User:
+      type: object
+      description: Informasi profil staf pegawai toko yang terotentikasi.
+      required:
+        - id
+        - username
+        - name
+        - role
+      properties:
+        id:
+          type: integer
+          description: ID unik staf dalam sistem.
+          example: 1
+        username:
+          type: string
+          description: Username staf pegawai.
+          example: "pegawai1"
+        name:
+          type: string
+          description: Nama lengkap staf pegawai.
+          example: "Fariz Staf Toko"
+        role:
+          type: string
+          description: Hak akses staf dalam aplikasi dashboard.
+          example: "STAFF"
+
+    AuthData:
+      type: object
+      description: Data respons sesi login token JWT.
+      required:
+        - token
+        - expires_in
+        - user
+      properties:
+        token:
+          type: string
+          description: JSON Web Token (JWT) untuk autentikasi Bearer pada header permintaan.
+          example: "<JWT>"
+        expires_in:
+          type: integer
+          description: Masa berlaku token dalam detik (28800 detik = 8 jam, DEC-09).
+          example: 28800
+        user:
+          $ref: "#/components/schemas/User"
+
+    ItemCreateInput:
+      type: object
+      description: Payload untuk mendaftarkan unit alat baru ke inventaris toko.
+      required:
+        - name
+        - category
+        - price_per_day
+        - total_stock
+      properties:
+        item_id:
+          type: string
+          maxLength: 20
+          description: Kode unik alat baru (opsional; jika dikosongkan, digenerate oleh server DEC-14).
+          example: "TND-01"
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nama lengkap alat sewa.
+          example: "Tenda Dome Kapasitas 4 Orang"
+        category:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: Nama kategori alat (jika belum ada, dibuat otomatis oleh sistem).
+          example: "Tenda"
+        capacity:
+          type: string
+          nullable: true
+          maxLength: 30
+          description: Kapasitas atau ukuran unit alat (boleh null bila tidak relevan).
+          example: "4 Orang"
+        price_per_day:
+          type: integer
+          minimum: 0
+          description: Tarif sewa harian paket 2H1M dalam integer rupiah.
+          example: 50000
+        price_3day:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Tarif paket 3H2M dalam integer rupiah (boleh null jika tidak ada paket khusus).
+          example: 120000
+        total_stock:
+          type: integer
+          minimum: 0
+          description: Jumlah total stok fisik unit alat.
+          example: 15
+
+    ItemUpdateInput:
+      type: object
+      description: Payload pembaruan atribut data alat sewa.
+      properties:
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: Nama lengkap alat sewa.
+          example: "Tenda Dome Kapasitas 4 Orang"
+        category:
+          type: string
+          minLength: 1
+          maxLength: 50
+          description: Nama kategori alat.
+          example: "Tenda"
+        capacity:
+          type: string
+          nullable: true
+          maxLength: 30
+          description: Kapasitas atau ukuran unit alat.
+          example: "4 Orang"
+        price_per_day:
+          type: integer
+          minimum: 0
+          description: Tarif sewa harian paket 2H1M dalam integer rupiah.
+          example: 55000
+        price_3day:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Tarif sewa paket 3H2M dalam integer rupiah.
+          example: 120000
+        total_stock:
+          type: integer
+          minimum: 0
+          description: Total unit fisik alat.
+          example: 18
+        is_active:
+          type: boolean
+          description: Status aktif alat (false = soft delete).
+          example: true
 
     # ==========================================
     # ERROR & METADATA SCHEMAS

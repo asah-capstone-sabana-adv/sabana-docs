@@ -19,7 +19,7 @@ keputusan, kontrak API, dan cara menjalankan seluruh sistem.
     docker compose up
 
 ## Jalankan Swagger UI Interaktif (Try It Out)
-    Jika ingin mencoba request langsung lewat antarmuka Swagger UI untuk Admin Dashboard:
+Jika ingin mencoba request langsung lewat antarmuka Swagger UI untuk Admin Dashboard:
     ```bash
     npx swagger-ui-watcher contracts/openapi.app.yaml
     ```
