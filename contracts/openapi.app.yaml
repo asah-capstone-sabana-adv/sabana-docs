@@ -247,7 +247,7 @@ paths:
         - $ref: "#/components/parameters/q"
         - name: category
           in: query
-          description: Filter berdasarkan nama kategori alat (misal Tenda atau Sleeping Bag).
+          description: Filter berdasarkan nama kategori alat (misal Tenda atau Alat Tidur).
           required: false
           schema:
             type: string
@@ -304,7 +304,7 @@ paths:
                     updated_at: "2026-11-14T09:30:00Z"
                   - item_id: "SLB-01"
                     name: "Sleeping Bag Polar Bulu Tebal"
-                    category: "Sleeping Bag"
+                    category: "Alat Tidur"
                     capacity: null
                     price_per_day: 15000
                     price_3day: 35000
@@ -419,15 +419,17 @@ paths:
                     type: array
                     items:
                       type: string
-                    example: ["Tenda", "Sleeping Bag", "Carrier", "Penerangan", "Peralatan Masak", "Sepatu"]
+                    example: ["Tenda", "Alat Tidur", "Carrier & Tas", "Sepatu & Pakaian", "Masak & Makan", "Penerangan", "Shelter & Camp", "Furnitur & Aksesori"]
               example:
                 data:
                   - "Tenda"
-                  - "Sleeping Bag"
-                  - "Carrier"
+                  - "Alat Tidur"
+                  - "Carrier & Tas"
+                  - "Sepatu & Pakaian"
+                  - "Masak & Makan"
                   - "Penerangan"
-                  - "Peralatan Masak"
-                  - "Sepatu"
+                  - "Shelter & Camp"
+                  - "Furnitur & Aksesori"
         "401":
           $ref: "#/components/responses/Unauthorized"
 
@@ -2061,7 +2063,7 @@ paths:
                     available_stock: 12
                   - item_id: "SLB-01"
                     name: "Sleeping Bag Polar Bulu Tebal"
-                    category: "Sleeping Bag"
+                    category: "Alat Tidur"
                     capacity: null
                     price_per_day: 15000
                     price_3day: 35000
