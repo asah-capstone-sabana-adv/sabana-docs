@@ -9,6 +9,10 @@ info:
 servers:
   - url: http://localhost:8000/api/v1
     description: Server pengembangan lokal Express
+  - url: http://localhost:4010/api/v1
+    description: Prism mock server lokal
+  - url: https://api.sabana-adventure.example.com/api/v1
+    description: Server production staging / cloud deployment placeholder
 
 tags:
   - name: Meta
