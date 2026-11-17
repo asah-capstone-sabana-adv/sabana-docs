@@ -691,8 +691,8 @@ paths:
               example:
                 data:
                   - id: "ORD-20261129-001"
-                    source: "WALK_IN"
-                    status: "BOOKING"
+                    source: "OFFLINE_WALKIN"
+                    status: "DIAJUKAN"
                     customer_name: "Budi Santoso"
                     customer_phone: "081234567890"
                     customer_origin: "JOGJA"
@@ -704,8 +704,8 @@ paths:
                     is_overdue: false
                     created_at: "2026-11-28T14:30:00Z"
                   - id: "ORD-20261129-002"
-                    source: "WHATSAPP"
-                    status: "BOOKING"
+                    source: "CHAT_AI"
+                    status: "DISIAPKAN"
                     customer_name: "Siti Rahma"
                     customer_phone: "089876543210"
                     customer_origin: "LUAR_JOGJA"
@@ -728,7 +728,7 @@ paths:
       summary: Buat pesanan sewa baru
       description: |
         Membuat pesanan sewa baru dari pelanggan datang langsung (walk-in) maupun hasil tinjauan draf chat WhatsApp.
-        Status awal pesanan selalu BOOKING.
+        Status awal pesanan selalu DIAJUKAN.
         Backend otomatis mencari data pelanggan via nomor WhatsApp; jika belum ada, data pelanggan baru dibuat otomatis.
         Subtotal per baris item dan total_cost dihitung otomatis oleh server berdasarkan durasi hari kalender sewa.
         Dokumen jaminan identitas fisik belum dicatat pada tahap ini (dicatat saat status berubah menjadi DIAMBIL).
@@ -748,7 +748,7 @@ paths:
               walk_in_order:
                 summary: Pesanan pelanggan datang langsung ke toko fisik (walk-in)
                 value:
-                  source: "WALK_IN"
+                  source: "OFFLINE_WALKIN"
                   customer_name: "Budi Santoso"
                   customer_phone: "081234567890"
                   customer_origin: "JOGJA"
@@ -768,7 +768,7 @@ paths:
               whatsapp_draft_order:
                 summary: Pesanan hasil konfirmasi draf ekstraksi chat WhatsApp
                 value:
-                  source: "WHATSAPP"
+                  source: "CHAT_AI"
                   customer_name: "Siti Rahma"
                   customer_phone: "089876543210"
                   customer_origin: "LUAR_JOGJA"
@@ -787,7 +787,7 @@ paths:
                       note: null
       responses:
         "201":
-          description: Pesanan sewa berhasil dibuat dengan status awal BOOKING.
+          description: Pesanan sewa berhasil dibuat dengan status awal DIAJUKAN.
           content:
             application/json:
               schema:
@@ -809,8 +809,8 @@ paths:
                   customer_name: "Budi Santoso"
                   customer_phone: "081234567890"
                   customer_origin: "JOGJA"
-                  source: "WALK_IN"
-                  status: "BOOKING"
+                  source: "OFFLINE_WALKIN"
+                  status: "DIAJUKAN"
                   pickup_date: "2026-11-29"
                   return_date: "2026-11-30"
                   rental_days: 2
@@ -834,7 +834,7 @@ paths:
                   notes: "Ambil sore hari sekitar jam 16.00"
                   is_overdue: false
                   status_history:
-                    - status: "BOOKING"
+                    - status: "DIAJUKAN"
                       changed_at: "2026-11-28T14:30:00Z"
                       changed_by: "pegawai1"
                       note: "Pesanan dibuat via walk-in"
@@ -930,7 +930,7 @@ paths:
                   customer_name: "Budi Santoso"
                   customer_phone: "081234567890"
                   customer_origin: "JOGJA"
-                  source: "WALK_IN"
+                  source: "OFFLINE_WALKIN"
                   status: "DIAMBIL"
                   pickup_date: "2026-11-29"
                   return_date: "2026-11-30"
@@ -959,7 +959,7 @@ paths:
                     note: "KTP asli atas nama Budi Santoso ditahan kasir"
                   is_overdue: false
                   status_history:
-                    - status: "BOOKING"
+                    - status: "DIAJUKAN"
                       changed_at: "2026-11-28T14:30:00Z"
                       changed_by: "pegawai1"
                       note: "Pesanan dibuat via walk-in"
@@ -975,10 +975,10 @@ paths:
           $ref: "#/components/responses/NotFound"
 
     patch:
-      summary: Koreksi data pesanan (hanya saat status BOOKING)
+      summary: Koreksi data pesanan (hanya saat status DIAJUKAN)
       description: |
         Memperbarui data pesanan sewa (nama, nomor telepon, asal wilayah, tanggal, metode pembayaran, catatan, atau item).
-        Hanya diizinkan jika pesanan masih berstatus BOOKING. Jika status bukan BOOKING, server mengembalikan error 409 ORDER_NOT_EDITABLE.
+        Hanya diizinkan jika pesanan masih berstatus DIAJUKAN. Jika status bukan DIAJUKAN, server mengembalikan error 409 ORDER_NOT_EDITABLE.
         Jika tanggal sewa atau daftar item berubah, subtotal dan total_cost dihitung ulang secara otomatis oleh server.
       operationId: updateOrder
       tags:
@@ -1029,8 +1029,8 @@ paths:
                   customer_name: "Budi Santoso"
                   customer_phone: "081234567890"
                   customer_origin: "JOGJA"
-                  source: "WALK_IN"
-                  status: "BOOKING"
+                  source: "OFFLINE_WALKIN"
+                  status: "DIAJUKAN"
                   pickup_date: "2026-11-29"
                   return_date: "2026-11-30"
                   rental_days: 2
@@ -1054,7 +1054,7 @@ paths:
                   notes: "Perubahan jadwal ambil menjadi malam hari jam 19.00"
                   is_overdue: false
                   status_history:
-                    - status: "BOOKING"
+                    - status: "DIAJUKAN"
                       changed_at: "2026-11-28T14:30:00Z"
                       changed_by: "pegawai1"
                       note: "Pesanan dibuat via walk-in"
@@ -1067,14 +1067,14 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: Pesanan tidak dapat diedit karena status bukan BOOKING.
+          description: Pesanan tidak dapat diedit karena status bukan DIAJUKAN.
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
               example:
                 code: "ORDER_NOT_EDITABLE"
-                message: "Koreksi data pesanan hanya diperbolehkan saat pesanan berstatus BOOKING"
+                message: "Koreksi data pesanan hanya diperbolehkan saat pesanan berstatus DIAJUKAN"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
 
@@ -1083,10 +1083,10 @@ paths:
       summary: Ubah status tahapan siklus hidup pesanan
       description: |
         Memindahkan status tahapan siklus hidup pesanan sewa sesuai aturan mesin status:
-        * BOOKING -> DIAMBIL: Mewajibkan dokumen jaminan identitas (collateral.type). Status jaminan diset DITAHAN.
+        * DIAJUKAN -> DISIAPKAN: Staf toko menyiapkan barang pesanan sebelum jadwal pengambilan.
+        * DISIAPKAN -> DIAMBIL (atau DIAJUKAN -> DIAMBIL): Mewajibkan dokumen jaminan identitas (collateral.type). Status jaminan diset DITAHAN.
         * DIAMBIL -> DIKEMBALIKAN: Status dokumen jaminan fisik otomatis diubah menjadi DIKEMBALIKAN.
-        * DIKEMBALIKAN -> SELESAI: Penuntasan pesanan setelah seluruh pengecekan barang selesai.
-        * BOOKING -> BATAL: Pembatalan pesanan sebelum alat diambil.
+        * DIAJUKAN -> BATAL atau DISIAPKAN -> BATAL: Pembatalan pesanan sebelum alat diambil.
         Setiap perpindahan status mencatat entri baru ke dalam status_history.
         Pelanggaran urutan transisi mengembalikan error 409 INVALID_STATUS_TRANSITION.
       operationId: updateOrderStatus
@@ -1111,8 +1111,13 @@ paths:
             schema:
               $ref: "#/components/schemas/OrderStatusUpdateInput"
             examples:
+              prepare_order:
+                summary: Transisi status dari DIAJUKAN ke DISIAPKAN (staf menyiapkan barang pesanan)
+                value:
+                  status: "DISIAPKAN"
+                  note: "Barang sudah dicek dan siap di rak pengambilan"
               pickup_order:
-                summary: Transisi status dari BOOKING ke DIAMBIL (wajib menyertakan jaminan)
+                summary: Transisi status dari DISIAPKAN/DIAJUKAN ke DIAMBIL (wajib menyertakan jaminan)
                 value:
                   status: "DIAMBIL"
                   collateral:
@@ -1124,13 +1129,8 @@ paths:
                 value:
                   status: "DIKEMBALIKAN"
                   note: "Semua alat telah diterima kembali di toko, KTP diserahkan kembali ke penyewa"
-              complete_order:
-                summary: Transisi status dari DIKEMBALIKAN ke SELESAI (pesanan tuntas)
-                value:
-                  status: "SELESAI"
-                  note: "Pemeriksaan kondisi alat selesai, pesanan tuntas"
               cancel_order:
-                summary: Transisi status dari BOOKING ke BATAL (pembatalan pesanan sewa)
+                summary: Transisi status dari DIAJUKAN ke BATAL (pembatalan pesanan sewa)
                 value:
                   status: "BATAL"
                   note: "Penyewa membatalkan sewa karena ada kendala jadwal mendadak"
@@ -1158,7 +1158,7 @@ paths:
                   customer_name: "Budi Santoso"
                   customer_phone: "081234567890"
                   customer_origin: "JOGJA"
-                  source: "WALK_IN"
+                  source: "OFFLINE_WALKIN"
                   status: "DIAMBIL"
                   pickup_date: "2026-11-29"
                   return_date: "2026-11-30"
@@ -1187,7 +1187,7 @@ paths:
                     note: "KTP asli atas nama Budi Santoso ditahan di kasir"
                   is_overdue: false
                   status_history:
-                    - status: "BOOKING"
+                    - status: "DIAJUKAN"
                       changed_at: "2026-11-28T14:30:00Z"
                       changed_by: "pegawai1"
                       note: "Pesanan dibuat via walk-in"
@@ -1211,7 +1211,7 @@ paths:
                 $ref: "#/components/schemas/Error"
               example:
                 code: "INVALID_STATUS_TRANSITION"
-                message: "Perpindahan status pesanan dari BOOKING ke DIKEMBALIKAN tidak diperbolehkan"
+                message: "Perpindahan status pesanan dari DIAJUKAN ke DIKEMBALIKAN tidak diperbolehkan"
         "422":
           description: Jaminan wajib disertakan saat pesanan diubah ke status DIAMBIL.
           content:
@@ -1343,9 +1343,9 @@ paths:
       description: |
         Mengambil rekapitulasi operasional penyewaan harian untuk tanggal yang ditentukan (default tanggal hari ini zona waktu Asia/Jakarta).
         Menampilkan ringkasan jumlah dan daftar pesanan terkelompok menjadi 4 kategori operasional:
-        * disiapkan: pesanan yang dijadwalkan diambil pada tanggal tersebut dan masih berstatus BOOKING.
-        * diambil: pesanan yang dijadwalkan diambil pada tanggal tersebut dan sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
-        * dikembalikan: pesanan yang dijadwalkan kembali pada tanggal tersebut dan sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
+        * disiapkan: pesanan yang dijadwalkan diambil pada tanggal tersebut dan masih berstatus DIAJUKAN atau DISIAPKAN.
+        * diambil: pesanan yang dijadwalkan diambil pada tanggal tersebut dan sudah berstatus DIAMBIL atau DIKEMBALIKAN.
+        * dikembalikan: pesanan yang dijadwalkan kembali pada tanggal tersebut dan sudah berstatus DIAMBIL atau DIKEMBALIKAN.
         * terlambat: pesanan dengan tanggal rencana pengembalian telah lewat (sebelum tanggal rekap) dan masih berstatus DIAMBIL.
         Pesanan dengan status BATAL tidak pernah dimasukkan ke dalam kelompok rekap harian.
       operationId: getDailyRecap
@@ -1386,8 +1386,8 @@ paths:
                   groups:
                     disiapkan:
                       - id: "ORD-20261129-001"
-                        source: "WALK_IN"
-                        status: "BOOKING"
+                        source: "OFFLINE_WALKIN"
+                        status: "DIAJUKAN"
                         customer_name: "Budi Santoso"
                         customer_phone: "081234567890"
                         customer_origin: "JOGJA"
@@ -1400,7 +1400,7 @@ paths:
                         created_at: "2026-11-28T14:30:00Z"
                     diambil:
                       - id: "ORD-20261129-003"
-                        source: "WALK_IN"
+                        source: "OFFLINE_WALKIN"
                         status: "DIAMBIL"
                         customer_name: "Rian Hidayat"
                         customer_phone: "081345678901"
@@ -1414,7 +1414,7 @@ paths:
                         created_at: "2026-11-28T16:00:00Z"
                     dikembalikan:
                       - id: "ORD-20261127-005"
-                        source: "WHATSAPP"
+                        source: "CHAT_AI"
                         status: "DIKEMBALIKAN"
                         customer_name: "Ahmad Fauzi"
                         customer_phone: "081223344556"
@@ -1428,7 +1428,7 @@ paths:
                         created_at: "2026-11-26T10:00:00Z"
                     terlambat:
                       - id: "ORD-20261125-002"
-                        source: "WALK_IN"
+                        source: "OFFLINE_WALKIN"
                         status: "DIAMBIL"
                         customer_name: "Dewi Lestari"
                         customer_phone: "081998877665"
@@ -1937,8 +1937,8 @@ paths:
               example:
                 data:
                   - order_id: "ORD-20261129-001"
-                    source: "WALK_IN"
-                    status: "SELESAI"
+                    source: "OFFLINE_WALKIN"
+                    status: "DIKEMBALIKAN"
                     customer_origin: "JOGJA"
                     payment_method: "TUNAI"
                     pickup_date: "2026-11-29"
@@ -2079,7 +2079,7 @@ paths:
       summary: Pengajuan pesanan sewa mandiri dari katalog publik
       description: |
         Formulir pemesanan alat luar ruang mandiri oleh pelanggan dari antarmuka web katalog publik tanpa perlu login staf.
-        Pesanan dibuat dengan kanal asal source bernilai CATALOG dan status awal BOOKING untuk diverifikasi lebih lanjut oleh staf toko.
+        Pesanan dibuat dengan kanal asal source bernilai KATALOG_ONLINE dan status awal DIAJUKAN untuk diverifikasi lebih lanjut oleh staf toko.
       operationId: createPublicOrder
       tags:
         - PublicCatalog
@@ -2108,7 +2108,7 @@ paths:
                   note: null
       responses:
         "201":
-          description: Pengajuan pesanan mandiri berhasil diterima dan tercatat sebagai BOOKING.
+          description: Pengajuan pesanan mandiri berhasil diterima dan tercatat sebagai DIAJUKAN.
           content:
             application/json:
               schema:
@@ -2135,7 +2135,7 @@ paths:
                 message: "Pengajuan pesanan berhasil diterima"
                 data:
                   id: "ORD-20261205-001"
-                  status: "BOOKING"
+                  status: "DIAJUKAN"
         "400":
           $ref: "#/components/responses/BadRequest"
         "422":
@@ -2211,36 +2211,32 @@ components:
     OrderStatus:
       type: string
       description: |
-        Status tahapan siklus hidup pesanan sewa :
-        * `BOOKING`: Pesanan telah dicatat (walk-in, WhatsApp, atau katalog publik).
+        Status tahapan siklus hidup pesanan sewa:
+        * `DIAJUKAN`: Pesanan baru diajukan (status awal dari walk-in, chat AI, atau katalog online).
+        * `DISIAPKAN`: Alat sedang disiapkan oleh staf toko sebelum jadwal pengambilan.
         * `DIAMBIL`: Alat telah diambil oleh penyewa dan jaminan identitas ditahan di kasir.
-        * `DIKEMBALIKAN`: Seluruh alat telah diserahkan kembali ke toko; jaminan fisik dikembalikan.
-        * `SELESAI`: Pesanan tuntas setelah seluruh kondisi barang dicek dan diselesaikan staf kasir.
-        * `BATAL`: Pesanan dibatalkan sebelum alat diambil (hanya dari status BOOKING).
+        * `DIKEMBALIKAN`: Seluruh alat telah diserahkan kembali ke toko; jaminan fisik diserahkan kembali.
+        * `BATAL`: Pesanan dibatalkan sebelum alat diambil.
       enum:
-        - BOOKING
+        - DIAJUKAN
+        - DISIAPKAN
         - DIAMBIL
         - DIKEMBALIKAN
-        - SELESAI
         - BATAL
-      example: BOOKING
+      example: DIAJUKAN
 
     OrderSource:
       type: string
       description: |
         Kanal asal masuknya pesanan sewa:
-        * `WHATSAPP`: Pesanan masuk melalui percakapan chat WhatsApp.
-        * `INSTAGRAM`: Pesanan masuk melalui direct message Instagram.
-        * `WALK_IN`: Pelanggan datang langsung ke toko fisik.
-        * `LAINNYA`: Kanal pemesanan lainnya.
-        * `CATALOG`: Pengajuan pesanan mandiri oleh pelanggan dari katalog publik (P2).
+        * `OFFLINE_WALKIN`: Pelanggan datang langsung ke toko fisik (walk-in).
+        * `CHAT_AI`: Pesanan masuk melalui percakapan chat WhatsApp yang diekstraksi asisten AI.
+        * `KATALOG_ONLINE`: Pengajuan pesanan mandiri oleh pelanggan dari katalog online publik.
       enum:
-        - WHATSAPP
-        - INSTAGRAM
-        - WALK_IN
-        - LAINNYA
-        - CATALOG
-      example: WALK_IN
+        - OFFLINE_WALKIN
+        - CHAT_AI
+        - KATALOG_ONLINE
+      example: OFFLINE_WALKIN
 
     PaymentMethod:
       type: string
@@ -2273,12 +2269,12 @@ components:
         * `KTP`: Kartu Tanda Penduduk.
         * `SIM`: Surat Izin Mengemudi.
         * `KTM`: Kartu Tanda Mahasiswa.
-        * `LAINNYA`: Dokumen resmi lainnya (Paspor, Kartu Keluarga, dll).
+        * `KARTU_PELAJAR`: Kartu Pelajar (siswa/pelajar sekolah).
       enum:
         - KTP
         - SIM
         - KTM
-        - LAINNYA
+        - KARTU_PELAJAR
       example: KTP
 
     CollateralStatus:
@@ -2539,7 +2535,7 @@ components:
             - $ref: "#/components/schemas/Collateral"
           type: object
           nullable: true
-          description: Data jaminan identitas (null selama status BOOKING, wajib saat DIAMBIL).
+          description: Data jaminan identitas (null selama status DIAJUKAN atau DISIAPKAN, wajib saat DIAMBIL).
         is_overdue:
           type: boolean
           description: True jika pesanan melewati tanggal rencana kembali dan masih berstatus DIAMBIL.
@@ -2890,7 +2886,7 @@ components:
 
     OrderUpdateInput:
       type: object
-      description: Payload untuk mengoreksi data pesanan saat berstatus BOOKING.
+      description: Payload untuk mengoreksi data pesanan saat berstatus DIAJUKAN.
       properties:
         customer_name:
           type: string
@@ -3140,17 +3136,17 @@ components:
       properties:
         disiapkan:
           type: array
-          description: Pesanan tanggal hari ini yang masih berstatus BOOKING untuk disiapkan staf.
+          description: Pesanan tanggal hari ini yang masih berstatus DIAJUKAN atau DISIAPKAN untuk disiapkan staf.
           items:
             $ref: "#/components/schemas/OrderSummary"
         diambil:
           type: array
-          description: Pesanan tanggal hari ini yang sudah berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI.
+          description: Pesanan tanggal hari ini yang sudah berstatus DIAMBIL atau DIKEMBALIKAN.
           items:
             $ref: "#/components/schemas/OrderSummary"
         dikembalikan:
           type: array
-          description: Pesanan yang rencana kembali hari ini (berstatus DIAMBIL, DIKEMBALIKAN, atau SELESAI).
+          description: Pesanan yang rencana kembali hari ini (berstatus DIAMBIL atau DIKEMBALIKAN).
           items:
             $ref: "#/components/schemas/OrderSummary"
         terlambat:
@@ -3765,12 +3761,12 @@ components:
               summary: Pelanggaran transisi urutan mesin status pesanan sewa
               value:
                 code: "INVALID_STATUS_TRANSITION"
-                message: "Perpindahan status pesanan dari BOOKING ke DIKEMBALIKAN tidak diperbolehkan"
+                message: "Perpindahan status pesanan dari DIAJUKAN ke DIKEMBALIKAN tidak diperbolehkan"
             order_not_editable:
-              summary: Pesanan tidak dapat diedit karena status bukan BOOKING
+              summary: Pesanan tidak dapat diedit karena status bukan DIAJUKAN
               value:
                 code: "ORDER_NOT_EDITABLE"
-                message: "Koreksi data pesanan hanya diperbolehkan saat pesanan berstatus BOOKING"
+                message: "Koreksi data pesanan hanya diperbolehkan saat pesanan berstatus DIAJUKAN"
             order_not_returned:
               summary: Kondisi fisik barang dicatat saat status belum DIKEMBALIKAN
               value:
