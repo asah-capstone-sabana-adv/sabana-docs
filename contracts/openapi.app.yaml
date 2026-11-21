@@ -3291,15 +3291,21 @@ components:
           nullable: true
           description: Nama resmi alat katalog yang cocok.
           example: "Tenda Dome Kapasitas 4 Orang"
+        attribute:
+          type: string
+          nullable: true
+          description: Atribut atau ukuran bebas yang disebut pada teks chat (misal "3x3" atau "40").
+          example: "3x3"
         size:
           type: string
           nullable: true
-          description: Ukuran yang disebut pada teks chat (opsional/usulan, null jika tidak disebut).
+          description: Ukuran spesifik alat (alias kompatibilitas).
           example: "ALL"
         quantity:
           type: integer
+          nullable: true
           minimum: 1
-          description: Jumlah kuantitas alat yang dipesan.
+          description: Jumlah kuantitas alat yang dipesan (boleh null jika tidak ditulis oleh pelanggan).
           example: 1
         confidence:
           type: number
@@ -3312,6 +3318,17 @@ components:
           type: boolean
           description: Menandakan staf kasir perlu memeriksa kecocokan alat secara manual.
           example: false
+        flags:
+          type: array
+          description: Daftar kode alasan jika item memerlukan verifikasi kasir.
+          items:
+            type: string
+            enum:
+              - LOW_CONFIDENCE
+              - ITEM_NOT_FOUND
+              - QUANTITY_MISSING
+              - ATTRIBUTE_MISSING
+          example: []
         candidates:
           type: array
           description: Daftar maksimal 3 opsi alat yang paling mendekati jika pencocokan belum pasti.
@@ -3356,6 +3373,16 @@ components:
           nullable: true
           description: Catatan konteks tambahan yang diekstrak dari percakapan.
           example: "Pelanggan menyebutkan sewa sampai 1 Desember"
+        warnings:
+          type: array
+          description: Peringatan tingkat draf pesanan jika ada informasi penting yang belum jelas.
+          items:
+            type: string
+            enum:
+              - NAME_MISSING
+              - PICKUP_DATE_PAST
+              - DURATION_UNCLEAR
+          example: []
         items:
           type: array
           description: Daftar alat yang teridentifikasi dari percakapan.
