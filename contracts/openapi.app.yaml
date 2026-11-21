@@ -2478,11 +2478,6 @@ components:
           minimum: 1
           description: Jumlah unit yang disewa.
           example: 2
-        subtotal:
-          type: integer
-          minimum: 0
-          description: Subtotal biaya sewa baris item.
-          example: 100000
         catatan:
           type: string
           nullable: true
