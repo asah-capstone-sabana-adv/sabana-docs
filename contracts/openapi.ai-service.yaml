@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: API Layanan AI Sabana Adventure
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Spesifikasi REST API untuk Layanan AI Python (FastAPI / Uvicorn).
     Layanan ini bertugas melakukan ekstraksi entitas NLP dan pencocokan katalog alat luar ruang
@@ -98,10 +98,17 @@ paths:
         serta melakukan pencocokan nama alat terhadap katalog yang disertakan.
 
         Aturan integrasi layanan AI:
-        1. Nilai item_id pada draf hanya boleh berasal dari katalog yang dikirimkan, atau null jika tidak yakin.
+        1. Nilai item_id pada draf hanya boleh berasal dari katalog yang dikirimkan, atau null jika pencocokan tidak yakin.
         2. Field return_date selalu bernilai null (durasi yang disebut dimasukkan ke mentioned_duration_days).
         3. Daftar candidates maksimal berisi 3 opsi alat dengan skor confidence 0.0 sampai 1.0.
         4. Teks chat mentah diproses langsung di memori dan tidak disimpan permanen maupun dilog.
+        5. Field today (opsional) menjadi acuan tanggal relatif seperti "besok" atau "Jumat". Jika tidak dikirim, layanan AI memakai tanggal server di zona WIB (Asia/Jakarta).
+        6. Jika jumlah alat tidak ditulis pelanggan, quantity bernilai null dan item diberi flag QUANTITY_MISSING. Layanan AI tidak menebak jumlah.
+        7. Alasan sebuah item perlu dicek dijelaskan lewat flags pada item tersebut. Masalah tingkat draf (nama kosong, tanggal ambil di masa lalu, dan sebagainya) dijelaskan lewat warnings pada draf.
+        8. Kode flags per item: LOW_CONFIDENCE, ITEM_NOT_FOUND, QUANTITY_MISSING, ATTRIBUTE_MISSING.
+        9. Kode warnings draf: NAME_MISSING, PICKUP_DATE_PAST, DURATION_UNCLEAR.
+        10. Header X-Request-ID dikembalikan pada meta.request_id. Jika header tidak dikirim, layanan AI membuat id sendiri.
+        11. Harga pada katalog tidak dipakai layanan AI untuk pencocokan.
       operationId: extractOrder
       tags:
         - Extraction
@@ -124,7 +131,8 @@ paths:
             schema:
               $ref: "#/components/schemas/ExtractOrderRequest"
             example:
-              chat_text: "Halo mas, mau sewa tenda dome kapasitas 4 orang buat tanggal 29 November sampai 1 Desember. Sama sleeping bag tebal 2 biji ya atas nama Siti Rahma 089876543210."
+              chat_text: "Halo mas, mau sewa tenda dome kapasitas 4 orang x1 buat besok sampai 1 Desember. Sama SB 2 biji sama sepatu ya atas nama Siti Rahma 089876543210."
+              today: "2026-11-28"
               catalog_version: "2026-11-14T09:30:00Z"
               catalog:
                 - item_id: "TND-01"
@@ -139,6 +147,12 @@ paths:
                   capacity: null
                   price_per_day: 15000
                   price_3day: 35000
+                - item_id: "SHO-01"
+                  name: "Sepatu Hiking"
+                  category: "Sepatu"
+                  capacity: null
+                  price_per_day: 20000
+                  price_3day: 50000
       responses:
         "200":
           description: Ekstraksi entitas pesanan dan pencocokan katalog berhasil diproses.
@@ -155,28 +169,44 @@ paths:
                     return_date: null
                     mentioned_duration_days: 3
                     notes: "Pelanggan menyebutkan sewa sampai 1 Desember"
+                    warnings: []
                     items:
                       - raw_name: "tenda dome kapasitas 4 orang"
                         item_id: "TND-01"
                         matched_name: "Tenda Dome Kapasitas 4 Orang"
-                        size: "ALL"
+                        attribute: null
                         quantity: 1
                         confidence: 0.95
                         needs_review: false
+                        flags: []
                         candidates: []
-                      - raw_name: "sleeping bag tebal"
+                      - raw_name: "SB"
                         item_id: null
                         matched_name: null
-                        size: "ALL"
+                        attribute: null
                         quantity: 2
-                        confidence: 0.65
+                        confidence: 0.62
                         needs_review: true
+                        flags:
+                          - "LOW_CONFIDENCE"
                         candidates:
                           - item_id: "SLB-01"
                             name: "Sleeping Bag Polar Bulu Tebal"
-                            confidence: 0.65
+                            confidence: 0.62
+                      - raw_name: "sepatu"
+                        item_id: "SHO-01"
+                        matched_name: "Sepatu Hiking"
+                        attribute: null
+                        quantity: null
+                        confidence: 0.9
+                        needs_review: true
+                        flags:
+                          - "QUANTITY_MISSING"
+                          - "ATTRIBUTE_MISSING"
+                        candidates: []
                   meta:
-                    model: "fuzzy-matcher-v1"
+                    request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                    model: "extract-0.1"
                     catalog_version: "2026-11-14T09:30:00Z"
                     processing_time_ms: 345
         "400":
@@ -208,6 +238,15 @@ paths:
                       - field: "catalog"
                         code: "REQUIRED"
                         message: "Katalog alat aktif tidak boleh kosong"
+                text_too_long:
+                  summary: Teks percakapan melebihi batas
+                  value:
+                    code: "VALIDATION_ERROR"
+                    message: "Teks chat terlalu panjang (maksimal 8000 karakter)"
+                    details:
+                      - field: "chat_text"
+                        code: "MAX_LENGTH"
+                        message: "Panjang karakter teks percakapan maksimal 8000 karakter"
         "429":
           description: Permintaan melebihi batas laju pemanggilan API microservice.
           content:
@@ -226,8 +265,19 @@ paths:
               example:
                 code: "INTERNAL_SERVER_ERROR"
                 message: "Terjadi kesalahan internal saat inferensi teks"
+        "502":
+          description: |
+            Keluaran model LLM tidak sesuai skema setelah divalidasi dan dicoba ulang satu kali.
+            Backend beralih ke pengisian manual.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "OUTPUT_INVALID"
+                message: "Keluaran model tidak sesuai skema setelah validasi"
         "503":
-          description: Model NLP sedang tidak siap atau kehabisan alokasi kuota komputasi.
+          description: Model NLP sedang tidak siap, atau kuota LLM habis, atau layanan LLM gagal.
           content:
             application/json:
               schema:
@@ -257,12 +307,14 @@ components:
   schemas:
     CatalogItem:
       type: object
-      description: Representasi ringkas data alat sewa dari katalog untuk referensi pencocokan AI.
+      description: |
+        Representasi ringkas data alat sewa dari katalog untuk referensi pencocokan AI.
+        Layanan AI hanya memakai item_id, name, category, dan capacity. Field harga boleh dikirim
+        tetapi diabaikan.
       required:
         - item_id
         - name
         - category
-        - price_per_day
       properties:
         item_id:
           type: string
@@ -284,7 +336,7 @@ components:
         price_per_day:
           type: integer
           minimum: 0
-          description: Tarif sewa harian paket 2H1M dalam integer rupiah.
+          description: Tarif sewa harian paket 2H1M dalam integer rupiah (opsional, diabaikan layanan AI).
           example: 50000
         price_3day:
           type: integer
@@ -306,7 +358,15 @@ components:
           minLength: 10
           maxLength: 8000
           description: Teks percakapan pelanggan yang disalin dari WhatsApp/Instagram.
-          example: "Halo mas, mau sewa tenda dome kapasitas 4 orang buat tanggal 29 November sampai 1 Desember. Sama sleeping bag tebal 2 biji ya atas nama Siti Rahma 089876543210."
+          example: "Halo mas, mau sewa tenda dome kapasitas 4 orang x1 buat besok sampai 1 Desember. Sama SB 2 biji sama sepatu ya atas nama Siti Rahma 089876543210."
+        today:
+          type: string
+          format: date
+          description: |
+            Tanggal acuan (YYYY-MM-DD) untuk menerjemahkan tanggal relatif seperti "besok" atau "Jumat",
+            dan untuk menandai tanggal ambil di masa lalu. Opsional. Jika tidak dikirim, layanan AI
+            memakai tanggal server di zona WIB (Asia/Jakarta).
+          example: "2026-11-28"
         catalog_version:
           type: string
           format: date-time
@@ -349,10 +409,13 @@ components:
       description: Baris rincian item alat hasil inferensi NLP model AI.
       required:
         - raw_name
-        - size
+        - item_id
+        - matched_name
+        - attribute
         - quantity
         - confidence
         - needs_review
+        - flags
         - candidates
       properties:
         raw_name:
@@ -362,22 +425,30 @@ components:
         item_id:
           type: string
           nullable: true
-          description: Kode alat katalog yang berhasil dicocokkan (null jika needs_review true).
+          description: |
+            Kode alat katalog yang berhasil dicocokkan. Null jika pencocokan tidak yakin
+            (flag LOW_CONFIDENCE atau ITEM_NOT_FOUND). Item yang cocok tetapi masih perlu dicek
+            karena jumlah atau atribut kosong tetap memiliki item_id, dengan needs_review true.
           example: "TND-01"
         matched_name:
           type: string
           nullable: true
           description: Nama resmi alat katalog yang cocok.
           example: "Tenda Dome Kapasitas 4 Orang"
-        size:
+        attribute:
           type: string
           nullable: true
-          description: Ukuran spesifik yang terdeteksi dari percakapan (usulan/proposal).
-          example: "ALL"
+          description: |
+            Ukuran atau atribut bebas yang ditulis pelanggan untuk item ini, misalnya "3x3" untuk flysheet
+            atau "40" untuk sepatu. Null jika tidak disebut.
+          example: "3x3"
         quantity:
           type: integer
+          nullable: true
           minimum: 1
-          description: Jumlah kuantitas unit alat yang terdeteksi.
+          description: |
+            Jumlah unit alat yang terdeteksi. Null jika pelanggan tidak menulis jumlah
+            (item diberi flag QUANTITY_MISSING). Layanan AI tidak menebak jumlah.
           example: 1
         confidence:
           type: number
@@ -388,8 +459,21 @@ components:
           example: 0.95
         needs_review:
           type: boolean
-          description: True jika skor keyakinan rendah sehingga memerlukan konfirmasi manual kasir.
+          description: |
+            True jika item memerlukan konfirmasi manual kasir: skor keyakinan rendah, atau jumlah atau
+            atribut kosong. Alasannya ada di flags.
           example: false
+        flags:
+          type: array
+          description: Kode alasan per item. Array kosong jika item tidak bermasalah.
+          items:
+            type: string
+            enum:
+              - LOW_CONFIDENCE
+              - ITEM_NOT_FOUND
+              - QUANTITY_MISSING
+              - ATTRIBUTE_MISSING
+          example: []
         candidates:
           type: array
           maxItems: 3
@@ -435,6 +519,16 @@ components:
           nullable: true
           description: Catatan kontekstual yang disarikan dari percakapan.
           example: "Pelanggan menyebutkan sewa sampai 1 Desember"
+        warnings:
+          type: array
+          description: Kode masalah tingkat draf. Array kosong jika tidak ada.
+          items:
+            type: string
+            enum:
+              - NAME_MISSING
+              - PICKUP_DATE_PAST
+              - DURATION_UNCLEAR
+          example: []
         items:
           type: array
           description: Daftar alat yang disewa.
@@ -445,14 +539,21 @@ components:
       type: object
       description: Metadata teknis performa pemrosesan inferensi model AI.
       required:
+        - request_id
         - model
         - catalog_version
         - processing_time_ms
       properties:
+        request_id:
+          type: string
+          description: |
+            Nilai header X-Request-ID dari backend untuk melacak satu panggilan di log backend dan AI.
+            Jika header tidak dikirim, layanan AI membuat id sendiri.
+          example: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
         model:
           type: string
-          description: Identitas algoritma atau nama model inferensi AI yang digunakan.
-          example: "fuzzy-matcher-v1"
+          description: Identitas algoritma atau versi konfigurasi model inferensi AI yang digunakan.
+          example: "extract-0.1"
         catalog_version:
           type: string
           format: date-time
