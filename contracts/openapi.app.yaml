@@ -2316,7 +2316,7 @@ components:
     # ==========================================
     Item:
       type: object
-      description: Entitas data katalog unit alat luar ruang Sabana Adventure.
+      description: Entitas data katalog unit alat luar ruang Sabana Adventure (100% selaras dengan skema database Tim Data Science).
       required:
         - item_id
         - name
@@ -2328,10 +2328,67 @@ components:
         - created_at
         - updated_at
       properties:
+        id_alat:
+          type: string
+          maxLength: 20
+          description: Kode unik alat luar ruang (identik dengan kolom tabel alat di database).
+          example: "TND-01"
+        id_kategori:
+          type: integer
+          description: Foreign key ke tabel kategori di database.
+          example: 1
+        nama_alat:
+          type: string
+          maxLength: 100
+          description: Nama alat (identik dengan kolom tabel alat).
+          example: "Tenda Dome Kapasitas 4 Orang"
+        nama_kategori:
+          type: string
+          maxLength: 50
+          description: Nama kategori relasi tabel kategori.
+          example: "Tenda"
+        kapasitas_unit:
+          type: string
+          nullable: true
+          maxLength: 30
+          description: Kapasitas unit alat di database.
+          example: "4 Orang"
+        harga_per_hari:
+          type: integer
+          minimum: 0
+          description: Tarif sewa harian (identik dengan kolom harga_per_hari).
+          example: 50000
+        harga_3hari:
+          type: integer
+          nullable: true
+          minimum: 0
+          description: Tarif sewa 3 hari (identik dengan kolom harga_3hari).
+          example: 120000
+        total_stok:
+          type: integer
+          minimum: 0
+          description: Total stok fisik (identik dengan kolom total_stok).
+          example: 15
+        stok_tersedia:
+          type: integer
+          description: Stok tersedia siap sewa (virtual column stok_tersedia).
+          example: 12
+        stok_kotor:
+          type: integer
+          example: 0
+        stok_dicuci:
+          type: integer
+          example: 0
+        stok_rusak:
+          type: integer
+          example: 0
+        stok_diperbaiki:
+          type: integer
+          example: 0
         item_id:
           type: string
           maxLength: 20
-          description: Kode unik alat luar ruang (mengikuti kode ERD v6).
+          description: Kode unik alat luar ruang (alias kompatibilitas).
           example: "TND-01"
         name:
           type: string
@@ -2390,32 +2447,69 @@ components:
 
     OrderItem:
       type: object
-      description: Baris rincian item alat yang disewa di dalam suatu pesanan.
+      description: Baris rincian item alat yang disewa di dalam suatu pesanan (100% selaras dengan tabel item_pesanan).
       required:
         - item_id
         - quantity
       properties:
+        id_item:
+          type: integer
+          readOnly: true
+          description: ID unik baris item pesanan di database.
+          example: 1
+        id_alat:
+          type: string
+          maxLength: 20
+          description: Kode unik alat di database.
+          example: "TND-01"
+        nama_alat:
+          type: string
+          readOnly: true
+          description: Nama alat luar ruang.
+          example: "Tenda Dome Kapasitas 4 Orang"
+        ukuran:
+          type: string
+          maxLength: 20
+          default: "ALL"
+          description: Ukuran spesifik alat di database.
+          example: "ALL"
+        jumlah_sewa:
+          type: integer
+          minimum: 1
+          description: Jumlah unit yang disewa.
+          example: 2
+        subtotal:
+          type: integer
+          minimum: 0
+          description: Subtotal biaya sewa baris item.
+          example: 100000
+        catatan:
+          type: string
+          nullable: true
+          maxLength: 150
+          description: Catatan spesifik untuk baris item pesanan.
+          example: "Warna biru bila ada"
         id:
           type: integer
           readOnly: true
-          description: ID unik baris item pesanan (dihasilkan oleh database).
+          description: ID unik baris item pesanan (alias kompatibilitas).
           example: 1
         item_id:
           type: string
           maxLength: 20
-          description: Kode referensi alat yang disewa (harus aktif dan valid).
+          description: Kode referensi alat yang disewa (alias kompatibilitas).
           example: "TND-01"
         item_name:
           type: string
           readOnly: true
           maxLength: 100
-          description: Nama alat luar ruang (diisi otomatis oleh server).
+          description: Nama alat luar ruang (alias kompatibilitas).
           example: "Tenda Dome Kapasitas 4 Orang"
         size:
           type: string
           maxLength: 20
           default: "ALL"
-          description: Ukuran spesifik alat (default "ALL", contoh untuk sepatu/carrier).
+          description: Ukuran spesifik alat (alias kompatibilitas).
           example: "ALL"
         quantity:
           type: integer
