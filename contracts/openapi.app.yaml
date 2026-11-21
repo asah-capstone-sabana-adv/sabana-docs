@@ -196,12 +196,82 @@ paths:
                     $ref: "#/components/schemas/User"
               example:
                 data:
+                  id_pegawai: 1
                   id: 1
+                  email: "pegawai1@sabana.id"
                   username: "pegawai1"
+                  nama: "Fariz Staf Toko"
                   name: "Fariz Staf Toko"
                   role: "STAFF"
         "401":
           $ref: "#/components/responses/Unauthorized"
+
+    patch:
+      summary: Perbarui nama / profil staf pegawai yang sedang aktif
+      description: |
+        Memperbarui nama lengkap profil pegawai staf yang sedang login.
+        Perubahan disimpan langsung ke kolom `nama` pada tabel `pegawai` di basis data TiDB.
+      operationId: updateCurrentUser
+      tags:
+        - Auth
+      x-feature: "Fitur 1"
+      x-subfeature: "1.1"
+      x-priority: "P1"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+                  minLength: 2
+                  maxLength: 100
+                  description: Nama lengkap baru staf pegawai.
+                  example: "Fariz Asyraf"
+                nama:
+                  type: string
+                  minLength: 2
+                  maxLength: 100
+                  description: Alias bahasa Indonesia untuk nama pegawai.
+                  example: "Fariz Asyraf"
+            example:
+              name: "Fariz Asyraf"
+      responses:
+        "200":
+          description: Profil nama staf pegawai berhasil diperbarui.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Profil berhasil diperbarui"
+                  data:
+                    $ref: "#/components/schemas/User"
+              example:
+                message: "Profil berhasil diperbarui"
+                data:
+                  id_pegawai: 1
+                  id: 1
+                  email: "pegawai1@sabana.id"
+                  username: "pegawai1"
+                  nama: "Fariz Asyraf"
+                  name: "Fariz Asyraf"
+                  role: "STAFF"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
 
   /auth/logout:
     post:
@@ -2760,24 +2830,37 @@ components:
 
     User:
       type: object
-      description: Informasi profil staf pegawai toko yang terotentikasi.
+      description: Informasi profil staf pegawai toko yang terotentikasi (100% selaras dengan skema tabel pegawai di basis data).
       required:
         - id
         - username
         - name
         - role
       properties:
+        id_pegawai:
+          type: integer
+          description: ID unik pegawai sesuai kolom id_pegawai pada tabel database.
+          example: 1
         id:
           type: integer
-          description: ID unik staf dalam sistem.
+          description: ID unik staf dalam sistem (alias kompatibilitas).
           example: 1
+        email:
+          type: string
+          format: email
+          description: Alamat email resmi staf pegawai toko.
+          example: "pegawai1@sabana.id"
         username:
           type: string
           description: Username staf pegawai.
           example: "pegawai1"
+        nama:
+          type: string
+          description: Nama lengkap staf pegawai sesuai kolom nama di tabel database.
+          example: "Fariz Staf Toko"
         name:
           type: string
-          description: Nama lengkap staf pegawai.
+          description: Nama lengkap staf pegawai (alias kompatibilitas).
           example: "Fariz Staf Toko"
         role:
           type: string
