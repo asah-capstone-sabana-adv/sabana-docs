@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: API Layanan AI Sabana Adventure
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Spesifikasi REST API untuk Layanan AI Python (FastAPI / Uvicorn).
     Layanan ini bertugas melakukan ekstraksi entitas NLP dan pencocokan katalog alat luar ruang
@@ -29,10 +29,12 @@ security:
 paths:
   /health:
     get:
-      summary: Pemeriksaan kesehatan layanan AI
+      summary: Liveness probe layanan AI
       description: |
-        Endpoint probe kesiapan layanan microservice AI dan status pemuatan model NLP ke memori.
-      operationId: getAiHealth
+        Memeriksa apakah proses layanan AI hidup. Selalu 200 selama server bisa melayani request,
+        termasuk saat model gagal dimuat; `model_loaded` hanya informasi.
+        Untuk memeriksa kesiapan melayani ekstraksi, pakai `GET /health/ready`.
+      operationId: getAiLiveness
       tags:
         - Health
       x-feature: "Fitur 3"
@@ -41,53 +43,62 @@ paths:
       security: []
       responses:
         "200":
-          description: Layanan AI siap melayani inferensi ekstraksi.
+          description: Proses layanan AI hidup.
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - status
-                  - model_loaded
-                  - version
-                properties:
-                  status:
-                    type: string
-                    example: "UP"
-                  model_loaded:
-                    type: boolean
-                    example: true
-                  version:
-                    type: string
-                    example: "0.2.0"
+                $ref: "#/components/schemas/LivenessResponse"
               example:
                 status: "UP"
                 model_loaded: true
-                version: "0.2.0"
-        "503":
-          description: Model AI belum siap atau memori inferensi tidak mencukupi.
+                version: "0.1.0"
+                uptime_seconds: 112.02
+                timestamp: "2026-11-27T15:01:23Z"
+
+  /health/ready:
+    get:
+      summary: Readiness probe layanan AI
+      description: |
+        Memeriksa apakah layanan AI siap melayani ekstraksi: konfigurasi valid dan model termuat.
+        Dipakai oleh healthcheck kontainer dan platform hosting. Mengembalikan 503 bila minimal
+        satu dependensi DOWN, misalnya model gagal dimuat saat start; pada keadaan itu
+        `POST /v1/extract-order` membalas 503 `AI_UNAVAILABLE`.
+      operationId: getAiReadiness
+      tags:
+        - Health
+      x-feature: "Fitur 3"
+      x-subfeature: "3.2"
+      x-priority: "P0"
+      security: []
+      responses:
+        "200":
+          description: Siap melayani (status UP, atau DEGRADED tetapi masih bisa melayani).
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - status
-                  - model_loaded
-                  - version
-                properties:
-                  status:
-                    type: string
-                    example: "DOWN"
-                  model_loaded:
-                    type: boolean
-                    example: false
-                  version:
-                    type: string
-                    example: "0.2.0"
+                $ref: "#/components/schemas/ReadinessResponse"
+              example:
+                status: "UP"
+                version: "0.1.0"
+                uptime_seconds: 112.02
+                timestamp: "2026-11-27T15:01:23Z"
+                dependencies:
+                  config: "UP"
+                  model: "UP"
+        "503":
+          description: Tidak siap melayani; minimal satu dependensi DOWN.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
               example:
                 status: "DOWN"
-                model_loaded: false
-                version: "0.2.0"
+                version: "0.1.0"
+                uptime_seconds: 45.6
+                timestamp: "2026-11-27T13:39:41Z"
+                dependencies:
+                  config: "UP"
+                  model: "DOWN"
 
   /v1/extract-order:
     post:
@@ -622,6 +633,78 @@ components:
           description: Rincian kesalahan per atribut (opsional).
           items:
             $ref: "#/components/schemas/ErrorDetail"
+
+    HealthStatus:
+      type: string
+      description: |
+        Status kesehatan. UP dan DOWN dipakai liveness dan readiness; DEGRADED hanya readiness
+        (masih bisa melayani dengan sebagian kemampuan).
+      enum:
+        - UP
+        - DEGRADED
+        - DOWN
+
+    LivenessResponse:
+      type: object
+      description: Respons liveness probe (`GET /health`).
+      required:
+        - status
+        - model_loaded
+        - version
+        - uptime_seconds
+        - timestamp
+      properties:
+        status:
+          $ref: "#/components/schemas/HealthStatus"
+        model_loaded:
+          type: boolean
+          description: Model pencocokan termuat di memori. Informasi saja; tidak mengubah kode HTTP.
+        version:
+          type: string
+          description: Versi layanan AI (dari pyproject.toml).
+          example: "0.1.0"
+        uptime_seconds:
+          type: number
+          description: Lama proses berjalan, dalam detik.
+        timestamp:
+          type: string
+          format: date-time
+          description: Waktu respons dibuat (UTC).
+
+    ReadinessResponse:
+      type: object
+      description: Respons readiness probe (`GET /health/ready`).
+      required:
+        - status
+        - version
+        - uptime_seconds
+        - timestamp
+        - dependencies
+      properties:
+        status:
+          $ref: "#/components/schemas/HealthStatus"
+        version:
+          type: string
+          description: Versi layanan AI (dari pyproject.toml).
+          example: "0.1.0"
+        uptime_seconds:
+          type: number
+          description: Lama proses berjalan, dalam detik.
+        timestamp:
+          type: string
+          format: date-time
+          description: Waktu respons dibuat (UTC).
+        dependencies:
+          type: object
+          description: Status per dependensi yang diperiksa.
+          required:
+            - config
+            - model
+          properties:
+            config:
+              $ref: "#/components/schemas/HealthStatus"
+            model:
+              $ref: "#/components/schemas/HealthStatus"
 
   responses:
     BadRequest:
