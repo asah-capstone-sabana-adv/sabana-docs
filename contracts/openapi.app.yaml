@@ -11,8 +11,8 @@ servers:
     description: Server pengembangan lokal Express
   - url: http://localhost:4010/api/v1
     description: Prism mock server lokal
-  - url: https://api.sabana-adventure.example.com/api/v1
-    description: Server production staging / cloud deployment placeholder
+  - url: https://sabana-backend-6g1z.onrender.com/api/v1
+    description: Server production backend Express di Render
 
 tags:
   - name: Meta
@@ -170,6 +170,8 @@ paths:
                 message: "Username atau password salah"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
 
   /auth/me:
     get:
@@ -229,13 +231,13 @@ paths:
                 name:
                   type: string
                   minLength: 2
-                  maxLength: 100
+                  maxLength: 50
                   description: Nama lengkap baru staf pegawai.
                   example: "Fariz Asyraf"
                 nama:
                   type: string
                   minLength: 2
-                  maxLength: 100
+                  maxLength: 50
                   description: Alias bahasa Indonesia untuk nama pegawai.
                   example: "Fariz Asyraf"
             example:
@@ -1303,13 +1305,74 @@ paths:
                     message: "Jenis dokumen jaminan wajib diisi saat status diubah menjadi DIAMBIL"
 
   /chat-extractions:
+    get:
+      summary: Riwayat hasil ekstraksi chat WhatsApp oleh layanan Gen AI
+      description: |
+        Mengambil daftar riwayat pemrosesan ekstraksi draf pesanan dari chat WhatsApp
+        yang tersimpan pada tabel `riwayat_ekstraksi_ai` (baik yang berhasil maupun gagal).
+      operationId: getChatExtractionHistory
+      tags:
+        - ChatExtractions
+      x-feature: "Fitur 3"
+      x-subfeature: "3.2"
+      x-priority: "P1"
+      parameters:
+        - $ref: "#/components/parameters/page"
+        - $ref: "#/components/parameters/limit"
+      responses:
+        "200":
+          description: Daftar riwayat ekstraksi Gen AI berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                  - pagination
+                properties:
+                  data:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                          example: 1
+                        request_id:
+                          type: string
+                          format: uuid
+                        user_id:
+                          type: integer
+                          nullable: true
+                        chat_text:
+                          type: string
+                        status:
+                          type: string
+                          enum: [SUCCESS, FAILED]
+                        error_code:
+                          type: string
+                          nullable: true
+                        error_message:
+                          type: string
+                          nullable: true
+                        draft:
+                          nullable: true
+                          $ref: "#/components/schemas/ChatExtractionData"
+                        created_at:
+                          type: string
+                          format: date-time
+                  pagination:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
     post:
       summary: Ekstraksi draf pesanan dari percakapan chat WhatsApp
       description: |
         Menerima teks percakapan pelanggan (WhatsApp) dan mengekstrak entitas pemesanan (nama, tanggal ambil, durasi, dan daftar alat)
         menggunakan microservice AI.
         Hasil ekstraksi berupa draf pesanan untuk ditinjau oleh staf sebelum disimpan sebagai pesanan resmi.
-        Teks mentah percakapan tidak disimpan permanen maupun dilog pada basis data.
+        Setiap permintaan dan hasilnya (sukses maupun gagal) dicatat ke tabel `riwayat_ekstraksi_ai` pada basis data.
       operationId: extractChatOrder
       tags:
         - ChatExtractions
@@ -1732,10 +1795,14 @@ paths:
     post:
       summary: Transisi status pemeliharaan kondisi fisik alat
       description: |
-        Memindahkan unit fisik alat antar status alur perawatan:
+        Memindahkan unit fisik alat antar status alur perawatan dan penghapusan aset (afkir):
+        * READY -> KOTOR
+        * READY -> RUSAK
         * KOTOR -> DICUCI
+        * KOTOR -> AFKIR
         * DICUCI -> READY
         * RUSAK -> DIPERBAIKI
+        * RUSAK -> AFKIR
         * DIPERBAIKI -> READY
       operationId: transitionStockCondition
       tags:
@@ -3007,6 +3074,11 @@ components:
           nullable: true
           maxLength: 30
           description: Kapasitas atau ukuran unit alat (boleh null bila tidak relevan).
+        image_url:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: URL gambar alat (sinkron dengan kolom alat.gambar_url).
           example: "4 Orang"
         price_per_day:
           type: integer
@@ -3047,6 +3119,11 @@ components:
           maxLength: 30
           description: Kapasitas atau ukuran unit alat.
           example: "4 Orang"
+        image_url:
+          type: string
+          nullable: true
+          maxLength: 255
+          description: URL gambar alat (sinkron dengan kolom alat.gambar_url).
         price_per_day:
           type: integer
           minimum: 0
@@ -3611,7 +3688,15 @@ components:
         from_condition:
           $ref: "#/components/schemas/ItemCondition"
         to_condition:
-          $ref: "#/components/schemas/ItemCondition"
+          type: string
+          enum:
+            - READY
+            - KOTOR
+            - DICUCI
+            - RUSAK
+            - DIPERBAIKI
+            - AFKIR
+          description: Kondisi tujuan (mendukung AFKIR untuk penghapusan unit kotor/rusak dari total stok).
         quantity:
           type: integer
           minimum: 1
