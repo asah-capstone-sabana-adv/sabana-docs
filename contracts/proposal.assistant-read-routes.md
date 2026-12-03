@@ -1,6 +1,6 @@
 # Usulan: akses baca AI Assistant ke backend
 
-Status: **usulan dari AI Engineering, belum disepakati dengan Full Stack.** Dibuat 2026-12-02, diubah 2026-12-03. Melengkapi `openapi.ai-service.yaml` 0.4.0 (`POST /v1/assistant/ask`).
+Status: **disepakati dengan Full Stack 2026-12-04**; route penerus, token asisten, dan penjaga cakupan sudah ada di `sabana-web` `main` (`c87dddb`). Dibuat 2026-12-02, diubah 2026-12-04. Melengkapi `openapi.ai-service.yaml` 0.4.0 (`POST /v1/assistant/ask`).
 
 **Perubahan 2026-12-03:** permintaan empat route baru (`GET /assistant/stock`, `/assistant/items`, `/assistant/daily-recap`, `/assistant/orders`) **dicabut**. Layanan AI memakai route baca yang sudah ada, lalu menyaring hasilnya sendiri. Nama dan nomor baris kode dicek ke `sabana-web` `main` (`27b60be`).
 
@@ -74,14 +74,14 @@ Tidak ada perubahan yang diminta pada route ini.
 
 | Fungsi asisten | Route | Yang diolah layanan AI |
 | --- | --- | --- |
-| `cari_stok` | `GET /items/{item_id}` per alat (maksimal 5), dan `GET /orders?status=DIAMBIL&include_details=true&limit=100` | Jumlah per kondisi, dan rumus ready di bawah |
+| `cari_stok` | `GET /items/{item_id}` per alat (maksimal 5), `GET /orders?status=DIAMBIL&include_details=true&limit=100`, dan `GET /orders?status=DISIAPKAN&include_details=true&limit=100` | Jumlah per kondisi, dan rumus ready di bawah |
 | `info_alat` | Tidak ada | Harga, kapasitas, dan kategori sudah ada di `catalog` |
 | `rekap_harian` | `GET /recaps/daily?date=YYYY-MM-DD` | Mengurutkan (terlambat dulu) dan memotong menjadi 5 baris |
 | `cari_pesanan`, kode | `GET /orders/{order_id}` | Menyaring field |
 | `cari_pesanan`, status | `GET /orders?status=...&include_details=true&limit=5` | Menyaring field; total dari `pagination.total_items` |
 | `cari_pesanan`, nama | `GET /orders?q=...&include_details=true&limit=100` | Mencocokkan ulang ke nama pelanggan, karena `q` juga mencari kode dan nomor WhatsApp |
 
-**Rumus ready (menunggu jawaban Full Stack).** Asumsi sementara: `ready` = `stok_tersedia` dikurangi `jumlah_sewa` pada pesanan `DIAMBIL` untuk alat itu, sama seperti `getStockSummary`. Jika pegawai sudah mengurangi `total_stok` secara manual saat alat keluar, pengurangan ini dihapus.
+**Rumus ready (disepakati 2026-12-04).** `ready` = `max(0, stok_tersedia - jumlah DIAMBIL - jumlah DISIAPKAN)`, dengan jumlah dihitung dari `quantity` barang pesanan untuk alat itu. Kolom stok tidak dikurangi saat pesanan `DISIAPKAN` atau `DIAMBIL`, dan rumus ini sama dengan `syncDetailedStocksWithOrders` di frontend, jadi angka asisten sama dengan tampilan stok. Bila `pagination.total_items` lebih dari 100, halaman berikutnya diambil; bila daftar pesanan tidak terbaca lengkap, jawabannya `error`, bukan angka yang salah.
 
 **Kode pesanan.** `generateOrderId` memakai empat digit (`ORD-202612-0007`). Jika pegawai mengetik lebih pendek, misalnya `ORD-202612-007`, layanan AI mencoba kode itu dulu, lalu versi empat digit.
 
@@ -108,14 +108,14 @@ Respons `/orders` dan `/recaps` memuat nomor WhatsApp, nama lengkap, biaya, dan 
 | 422 | Parameter tidak valid | Jawaban `error`; dicatat sebagai bug integrasi |
 | 429, 5xx, atau timeout (maksimal 3 detik per panggilan) | Backend sibuk atau bermasalah | Jawaban `error` |
 
-Satu pertanyaan biasanya menghasilkan satu sampai empat panggilan; `cari_stok` dengan 5 alat menghasilkan enam. Semuanya datang dari satu alamat IP layanan AI, jadi ikut terhitung dalam `globalLimiter` (2.000 permintaan per 15 menit per IP).
+Satu pertanyaan biasanya menghasilkan satu sampai empat panggilan; `cari_stok` dengan 5 alat menghasilkan tujuh. Semuanya datang dari satu alamat IP layanan AI, jadi ikut terhitung dalam `globalLimiter` (2.000 permintaan per 15 menit per IP).
 
 ## Perubahan route yang perlu dikabarkan
 
 Layanan AI sekarang bergantung pada nama field di tabel daftar putih. Tolong kabari AI Engineering sebelum mengganti nama atau menghapus field tersebut. Parameter `include_details` di `GET /orders` sudah tercatat di `openapi.app.yaml` 0.2.0.
 
-## Hal yang perlu disepakati dengan Full Stack
+## Kesepakatan dengan Full Stack (2026-12-04)
 
-1. Route `POST /assistant/ask`, token 60 detik, dan penjaga cakupan (bagian 1 sampai 3).
-2. Saat pesanan `DIAMBIL`, apakah `total_stok` dikurangi manual atau dibiarkan? Jawabannya menentukan rumus ready.
-3. Target waktu 5-6 Desember.
+1. Route `POST /assistant/ask`, token 60 detik, dan penjaga cakupan (bagian 1 sampai 3): selesai di `sabana-web` (`c87dddb`).
+2. Kolom stok tidak dikurangi manual saat pesanan `DISIAPKAN` atau `DIAMBIL`; rumus ready mengurangi keduanya.
+3. Frontend mengubah `VITE_USE_MOCK_ASSISTANT` menjadi `false` setelah layanan AI ter-deploy.
