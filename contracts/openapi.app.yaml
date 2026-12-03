@@ -171,7 +171,7 @@ paths:
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
         "429":
-          $ref: "#/components/responses/TooManyRequests"
+          $ref: "#/components/responses/RateLimited"
 
   /auth/me:
     get:
