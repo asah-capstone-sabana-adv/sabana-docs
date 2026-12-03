@@ -74,7 +74,7 @@ Tidak ada perubahan yang diminta pada route ini.
 
 | Fungsi asisten | Route | Yang diolah layanan AI |
 | --- | --- | --- |
-| `cari_stok` | `GET /items/{item_id}` per alat (maksimal 10), dan `GET /orders?status=DIAMBIL&include_details=true&limit=100` | Jumlah per kondisi, dan rumus ready di bawah |
+| `cari_stok` | `GET /items/{item_id}` per alat (maksimal 5), dan `GET /orders?status=DIAMBIL&include_details=true&limit=100` | Jumlah per kondisi, dan rumus ready di bawah |
 | `info_alat` | Tidak ada | Harga, kapasitas, dan kategori sudah ada di `catalog` |
 | `rekap_harian` | `GET /recaps/daily?date=YYYY-MM-DD` | Mengurutkan (terlambat dulu) dan memotong menjadi 5 baris |
 | `cari_pesanan`, kode | `GET /orders/{order_id}` | Menyaring field |
@@ -108,11 +108,11 @@ Respons `/orders` dan `/recaps` memuat nomor WhatsApp, nama lengkap, biaya, dan 
 | 422 | Parameter tidak valid | Jawaban `error`; dicatat sebagai bug integrasi |
 | 429, 5xx, atau timeout (maksimal 3 detik per panggilan) | Backend sibuk atau bermasalah | Jawaban `error` |
 
-Satu pertanyaan biasanya menghasilkan satu sampai empat panggilan. Semuanya datang dari satu alamat IP layanan AI, jadi ikut terhitung dalam `globalLimiter` (2.000 permintaan per 15 menit per IP).
+Satu pertanyaan biasanya menghasilkan satu sampai empat panggilan; `cari_stok` dengan 5 alat menghasilkan enam. Semuanya datang dari satu alamat IP layanan AI, jadi ikut terhitung dalam `globalLimiter` (2.000 permintaan per 15 menit per IP).
 
 ## Perubahan route yang perlu dikabarkan
 
-Layanan AI sekarang bergantung pada nama field di tabel daftar putih. Tolong kabari AI Engineering sebelum mengganti nama atau menghapus field tersebut. Parameter `include_details` di `GET /orders` juga belum tercatat di `openapi.app.yaml`, jadi sebaiknya ditambahkan.
+Layanan AI sekarang bergantung pada nama field di tabel daftar putih. Tolong kabari AI Engineering sebelum mengganti nama atau menghapus field tersebut. Parameter `include_details` di `GET /orders` sudah tercatat di `openapi.app.yaml` 0.2.0.
 
 ## Hal yang perlu disepakati dengan Full Stack
 

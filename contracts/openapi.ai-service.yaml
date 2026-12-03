@@ -324,10 +324,10 @@ paths:
         Aturan integrasi:
         1. Autentikasi memakai dua header. `X-API-Key` mengotorisasi backend ke layanan AI. `Authorization: Bearer <token turunan>` adalah token pendek yang dibuat backend per pertanyaan (umur 60 detik, cakupan `assistant:read`, `sub` = pegawai). Backend membatasi token ini ke `GET` pada `/items`, `/orders`, dan `/recaps`. Layanan AI meneruskan token ini ke route tersebut tanpa memverifikasi, tidak menyimpan, tidak mencatatnya ke log, dan tidak mengirimnya ke LLM.
         2. Hasil bisnis dikembalikan dengan HTTP 200 dan `status`: `answered`, `clarify`, `rejected`, atau `error`. Penolakan (`rejected`) adalah jawaban asisten, bukan galat HTTP. `error` dipakai bila route baca backend gagal atau terlambat. Galat transport memakai kode HTTP: 401, 422, 503, 504.
-        3. `answer` berisi satu sampai tiga kalimat netral dan ringkas. Rincian ada di `data`, tidak di kalimat.
+        3. `answer` netral dan ringkas: satu kalimat per alat untuk `cari_stok` dan `info_alat`, satu sampai tiga kalimat untuk fungsi lain. Rincian ada di `data`, tidak di kalimat.
         4. `data` (kartu data) memakai satu bentuk umum: daftar baris `label` dan `value`. Maksimal 5 baris. `truncated` bernilai true dan `total_rows` lebih besar dari jumlah baris bila dipotong. `as_of` adalah waktu data diambil.
         5. `options` berisi tombol pilihan untuk `clarify`. Bila tombol diketuk, backend mengirim `options[].query` sebagai pertanyaan baru. Tidak ada riwayat percakapan di MVP.
-        6. Untuk `cari_stok` dan `info_alat`, nama alat yang ambigu menampilkan semua kandidat (maksimal 3) sebagai baris data. `clarify` hanya dipakai bila kandidat tidak ada atau terlalu lemah.
+        6. Untuk `cari_stok` dan `info_alat`, nama alat yang ambigu menampilkan semua kandidat (maksimal 3) sebagai baris data. `clarify` hanya dipakai bila kandidat tidak ada atau terlalu lemah. Satu pertanyaan menampilkan maksimal 5 alat, termasuk kandidat. Bila lebih, 5 alat pertama dijawab dan `answer` ditambah satu kalimat yang menyebut alat yang belum dicek.
         7. `cari_stok` dan `info_alat` selalu dijawab dari templat (`meta.answered_by` = `template`).
         8. `meta.function` dan `meta.args` diisi backend ke riwayat pertanyaan. Keduanya null bila pertanyaan ditolak sebelum fungsi dipilih.
         9. Header `X-Request-ID` dikembalikan pada `meta.request_id`. Jika header tidak dikirim, layanan AI membuat id sendiri. Backend memakai id ini untuk tombol umpan balik Benar dan Salah.

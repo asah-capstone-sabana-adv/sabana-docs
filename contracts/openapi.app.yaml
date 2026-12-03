@@ -1547,16 +1547,23 @@ paths:
               schema:
                 $ref: "#/components/schemas/AssistantAskResponse"
               example:
-                status: "ok"
-                answer: "Saat ini Tenda Dome Kapasitas 4 Orang (TND-01) memiliki 12 unit stok fisik tersedia."
-                data: null
+                status: "answered"
+                answer: "Tenda Dome Kapasitas 4: 3 unit ready."
+                data:
+                  function: "cari_stok"
+                  as_of: "2026-12-02T08:15:00Z"
+                  rows:
+                    - label: "Tenda Dome Kapasitas 4"
+                      value: "ready 3 · kotor 2 · dicuci 1"
+                  total_rows: 1
+                  truncated: false
                 options: []
                 meta:
                   request_id: "550e8400-e29b-41d4-a716-446655440000"
                   function: "cari_stok"
                   args:
-                    query: "tenda 4 orang"
-                  answered_by: "ai-service"
+                    item_ids: ["TND-03"]
+                  answered_by: "template"
                   router_confidence: 0.94
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -1591,7 +1598,7 @@ paths:
                   summary: Keluaran model AI tidak sesuai skema
                   value:
                     code: "AI_OUTPUT_INVALID"
-                    message: "Keluaran model AI tidak sesuai skema. Silakan isi draf pesanan secara manual."
+                    message: "Keluaran model AI tidak sesuai skema. Silakan coba lagi."
         "503":
           description: Layanan asisten AI tidak dapat dijangkau atau kuota habis.
           content:
@@ -3107,9 +3114,11 @@ components:
           description: Durasi hari sewa; disertakan saat `include_details=true`.
           example: 2
         collateral:
+          allOf:
+            - $ref: "#/components/schemas/Collateral"
+          type: object
           nullable: true
           description: Informasi jaminan fisik; disertakan saat `include_details=true`.
-          $ref: "#/components/schemas/Collateral"
         items:
           type: array
           description: Daftar rincian item pesanan; disertakan saat `include_details=true`.
@@ -3677,6 +3686,8 @@ components:
         function_hint:
           type: string
           nullable: true
+          enum: [cari_stok, info_alat, rekap_harian, cari_pesanan, null]
+          description: Opsional, disiapkan untuk post-MVP. Layanan AI belum mengirim field ini di MVP.
           example: "cari_stok"
 
     AssistantMeta:
@@ -3695,12 +3706,67 @@ components:
           additionalProperties: true
         answered_by:
           type: string
-          example: "ai-service"
+          enum:
+            - template
+            - llm
+          example: "template"
         router_confidence:
           type: number
           format: float
           nullable: true
           example: 0.94
+
+    AssistantDataRow:
+      type: object
+      description: Satu baris kartu data asisten.
+      required:
+        - label
+        - value
+      properties:
+        label:
+          type: string
+          example: "Tenda Dome Kapasitas 4"
+        value:
+          type: string
+          example: "ready 3 · kotor 2 · dicuci 1"
+
+    AssistantDataCard:
+      type: object
+      description: Kartu data asisten, sama dengan `DataCard` di `openapi.ai-service.yaml`.
+      required:
+        - function
+        - as_of
+        - rows
+        - total_rows
+        - truncated
+      properties:
+        function:
+          type: string
+          enum:
+            - cari_stok
+            - info_alat
+            - rekap_harian
+            - cari_pesanan
+          example: "cari_stok"
+        as_of:
+          type: string
+          format: date-time
+          description: Waktu data diambil dari backend.
+          example: "2026-12-02T08:15:00Z"
+        rows:
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/AssistantDataRow"
+        total_rows:
+          type: integer
+          minimum: 0
+          description: Jumlah baris sebelum dipotong.
+          example: 1
+        truncated:
+          type: boolean
+          description: True bila baris dipotong dari `total_rows`.
+          example: false
 
     AssistantAskResponse:
       type: object
@@ -3708,21 +3774,25 @@ components:
       required:
         - status
         - answer
+        - data
+        - meta
       properties:
         status:
           type: string
           enum:
-            - ok
+            - answered
             - clarify
             - rejected
             - error
-          example: "ok"
+          example: "answered"
         answer:
           type: string
-          example: "Saat ini Tenda Dome Kapasitas 4 Orang (TND-01) memiliki 12 unit stok fisik tersedia."
+          example: "Tenda Dome Kapasitas 4: 3 unit ready."
         data:
+          allOf:
+            - $ref: "#/components/schemas/AssistantDataCard"
           nullable: true
-          description: Data terstruktur opsional pendukung jawaban asisten.
+          description: Kartu data. Null untuk `clarify`, `rejected`, dan `error`.
         options:
           type: array
           items:
