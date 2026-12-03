@@ -11,8 +11,8 @@ info:
 servers:
   - url: http://localhost:8001
     description: Server microservice AI lokal (FastAPI port 8001 di laptop)
-  - url: http://ai:8001
-    description: Jaringan internal Docker Compose (nama container "ai" dipanggil oleh backend)
+  - url: http://ai-service:8001
+    description: Jaringan internal Docker Compose (nama service "ai-service" dipanggil oleh backend)
   - url: http://localhost:4011
     description: Prism mock server lokal untuk Layanan AI (agar backend bisa tes tanpa tunggu model AI)
   - url: https://ai.sabana-adventure.example.com
@@ -314,18 +314,19 @@ paths:
       summary: Jawab pertanyaan pegawai tentang data operasional toko
       description: |
         Menerima satu pertanyaan pegawai (bahasa Indonesia) dan mengembalikan jawaban singkat
-        beserta kartu data. Layanan AI memilih fungsi, mengambil data dari route baca backend
-        (`/assistant/*`, usulan terpisah), lalu menyusun jawaban dari templat atau LLM. Asisten hanya membaca data.
+        beserta kartu data. Layanan AI memilih fungsi, mengambil data dari route baca backend yang
+        sudah ada (`/items`, `/orders`, `/recaps`; lihat `contracts/proposal.assistant-read-routes.md`),
+        menyaring field, lalu menyusun jawaban dari templat atau LLM. Asisten hanya membaca data.
 
         Fungsi MVP: `cari_stok`, `info_alat`, `rekap_harian`, `cari_pesanan` (termasuk status jaminan,
         dapat dicari lewat kode resi, status, atau nama pelanggan). Pertanyaan di luar fungsi itu dijawab `rejected`.
 
         Aturan integrasi:
-        1. Autentikasi memakai dua header. `X-API-Key` mengotorisasi backend ke layanan AI. `Authorization: Bearer <token turunan>` adalah token pendek yang dibuat backend per pertanyaan (umur 60 detik, cakupan `assistant:read`, `sub` = pegawai). Layanan AI meneruskan token ini ke route baca backend tanpa memverifikasi, tidak menyimpan, tidak mencatatnya ke log, dan tidak mengirimnya ke LLM.
+        1. Autentikasi memakai dua header. `X-API-Key` mengotorisasi backend ke layanan AI. `Authorization: Bearer <token turunan>` adalah token pendek yang dibuat backend per pertanyaan (umur 60 detik, cakupan `assistant:read`, `sub` = pegawai). Backend membatasi token ini ke `GET` pada `/items`, `/orders`, dan `/recaps`. Layanan AI meneruskan token ini ke route tersebut tanpa memverifikasi, tidak menyimpan, tidak mencatatnya ke log, dan tidak mengirimnya ke LLM.
         2. Hasil bisnis dikembalikan dengan HTTP 200 dan `status`: `answered`, `clarify`, `rejected`, atau `error`. Penolakan (`rejected`) adalah jawaban asisten, bukan galat HTTP. `error` dipakai bila route baca backend gagal atau terlambat. Galat transport memakai kode HTTP: 401, 422, 503, 504.
         3. `answer` berisi satu sampai tiga kalimat netral dan ringkas. Rincian ada di `data`, tidak di kalimat.
         4. `data` (kartu data) memakai satu bentuk umum: daftar baris `label` dan `value`. Maksimal 5 baris. `truncated` bernilai true dan `total_rows` lebih besar dari jumlah baris bila dipotong. `as_of` adalah waktu data diambil.
-        5. `options` berisi tombol pilihan untuk `clarify`. Bila tombol diketuk, backend mengirim `options[].question` sebagai pertanyaan baru. Tidak ada riwayat percakapan di MVP.
+        5. `options` berisi tombol pilihan untuk `clarify`. Bila tombol diketuk, backend mengirim `options[].query` sebagai pertanyaan baru. Tidak ada riwayat percakapan di MVP.
         6. Untuk `cari_stok` dan `info_alat`, nama alat yang ambigu menampilkan semua kandidat (maksimal 3) sebagai baris data. `clarify` hanya dipakai bila kandidat tidak ada atau terlalu lemah.
         7. `cari_stok` dan `info_alat` selalu dijawab dari templat (`meta.answered_by` = `template`).
         8. `meta.function` dan `meta.args` diisi backend ke riwayat pertanyaan. Keduanya null bila pertanyaan ditolak sebelum fungsi dipilih.
@@ -437,9 +438,9 @@ paths:
                         - label: "ORD-202612-011"
                           value: "terlambat 1 hari"
                         - label: "ORD-202612-015"
-                          value: "ambil 09.00"
+                          value: "jadwal ambil · Rani S."
                         - label: "ORD-202612-016"
-                          value: "ambil 10.00"
+                          value: "jadwal ambil · Dika P."
                       total_rows: 12
                       truncated: true
                     options: []
@@ -458,9 +459,9 @@ paths:
                     data: null
                     options:
                       - label: "Stok tenda"
-                        question: "stok tenda"
+                        query: "stok tenda"
                       - label: "Harga sewa tenda"
-                        question: "harga sewa tenda"
+                        query: "harga sewa tenda"
                     meta:
                       request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
                       function: null
@@ -574,8 +575,8 @@ components:
       type: object
       description: |
         Representasi ringkas data alat sewa dari katalog untuk referensi pencocokan AI.
-        Layanan AI hanya memakai item_id, name, category, dan capacity. Field harga boleh dikirim
-        tetapi diabaikan.
+        Ekstraksi hanya memakai item_id, name, category, dan capacity. Asisten juga memakai
+        price_per_day dan price_3day untuk menjawab pertanyaan harga.
       required:
         - item_id
         - name
@@ -601,7 +602,7 @@ components:
         price_per_day:
           type: integer
           minimum: 0
-          description: Tarif sewa harian paket 2H1M dalam integer rupiah (opsional, diabaikan layanan AI).
+          description: Tarif sewa harian paket 2H1M dalam integer rupiah (opsional, dipakai asisten).
           example: 50000
         price_3day:
           type: integer
@@ -1065,13 +1066,13 @@ components:
       description: Tombol pilihan.
       required:
         - label
-        - question
+        - query
       properties:
         label:
           type: string
           description: Teks pada tombol.
           example: "Stok tenda"
-        question:
+        query:
           type: string
           description: Pertanyaan yang dikirim sebagai permintaan baru bila tombol diketuk.
           example: "stok tenda"

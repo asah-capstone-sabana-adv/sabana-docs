@@ -1,142 +1,121 @@
-# Usulan: route baca backend untuk AI Assistant
+# Usulan: akses baca AI Assistant ke backend
 
-Status: **usulan dari AI Engineering, belum disepakati dengan Full Stack.** Dibuat 2026-12-02. Melengkapi `openapi.ai-service.yaml` 0.4.0 (`POST /v1/assistant/ask`). Setelah disepakati, bagian ini menjadi kontrak backend (`openapi.app.yaml`).
+Status: **usulan dari AI Engineering, belum disepakati dengan Full Stack.** Dibuat 2026-12-02, diubah 2026-12-03. Melengkapi `openapi.ai-service.yaml` 0.4.0 (`POST /v1/assistant/ask`).
 
-## Tujuan
+**Perubahan 2026-12-03:** permintaan empat route baru (`GET /assistant/stock`, `/assistant/items`, `/assistant/daily-recap`, `/assistant/orders`) **dicabut**. Layanan AI memakai route baca yang sudah ada, lalu menyaring hasilnya sendiri. Nama dan nomor baris kode dicek ke `sabana-web` `main` (`27b60be`).
 
-Layanan AI memilih fungsi dari pertanyaan pegawai, lalu mengambil data lewat route baca backend ini. Layanan AI tidak membaca database dan tidak memegang `JWT_SECRET`.
+## Yang dibutuhkan dari backend
 
-Route yang sudah ada (`GET /recaps/daily`, `GET /stock-conditions`) **tidak dipakai** untuk asisten: `/stock-conditions` berbagi router dengan `POST /transitions` (aksi tulis), dan keduanya memakai token login 8 jam. Route asisten dibuat terpisah di bawah `/assistant`, hanya membaca, dan hanya menerima token turunan.
+1. `POST /api/v1/assistant/ask`, yang meneruskan pertanyaan pegawai ke layanan AI.
+2. Token asisten berumur 60 detik, dibuat untuk setiap pertanyaan.
+3. Penjaga cakupan supaya token itu hanya bisa membaca tiga kelompok route.
 
-## Autentikasi
+Target siap sekitar **5-6 Desember**, uji sistem 7-8 Desember.
+
+## 1. `POST /api/v1/assistant/ask`
+
+Frontend sudah memanggil route ini (`frontend/src/api/assistant.ts` baris 113) dengan body `{ "question": "..." }` dan timeout 15 detik. Route memakai `authenticate` seperti route pegawai lain. Backend lalu memanggil `POST /v1/assistant/ask` di layanan AI:
+
+| Bagian | Isi |
+| --- | --- |
+| Header `X-API-Key` | `AI_API_KEY` |
+| Header `Authorization` | `Bearer <token asisten>` (bagian 2) |
+| Header `X-Request-ID` | UUID per permintaan, sama seperti ekstraksi chat |
+| Body | `question`, `today`, `catalog_version`, `catalog` |
+
+`today`, `catalog_version`, dan `catalog` bisa diambil dengan fungsi yang sudah dipakai ekstraksi chat (`getJakartaTodayDate` dan `getActiveCatalogSnapshot` di `chat.service.js`). Respons layanan AI diteruskan ke frontend apa adanya. Timeout ke layanan AI 15 detik.
+
+## 2. Token asisten
 
 ```
-Backend Express ──X-API-Key + Authorization: Bearer <token turunan>──► Layanan AI
-Layanan AI      ──Authorization: Bearer <token turunan>─────────────► GET /assistant/*
+Pegawai (JWT login 8 jam) ──► Backend ──X-API-Key + token asisten (60 detik)──► Layanan AI
+Layanan AI ──token asisten──► GET /items, /orders, /recaps
 ```
 
-- **Token turunan** dibuat backend per pertanyaan dengan `jwt.sign` yang sudah ada: `sub` = pegawai yang bertanya, `scope` = `assistant:read`, `aud` = `assistant`, umur **60 detik**.
-- Route `/assistant/*` memakai middleware baru yang hanya menerima token dengan `scope` `assistant:read` dan `aud` `assistant`. Token login pegawai (8 jam) **tidak** diterima di route ini, dan token turunan **tidak** diterima di route lain.
-- Layanan AI meneruskan token tanpa memverifikasi, tidak menyimpan, tidak mencatat ke log, dan tidak mengirimnya ke LLM.
-- Aksi tulis di masa depan cukup menambah cakupan `assistant:write` dengan konfirmasi pegawai; tidak termasuk usulan ini.
-
-## Route
-
-Semua route: `GET`, tanpa body, hanya membaca. Respons memakai pembungkus yang sama dengan route backend lain (`{ "data": ... }`), nama field `snake_case`. Tidak ada nomor WhatsApp pelanggan di respons mana pun.
-
-### 1. `GET /assistant/stock?item_ids=TND-03,TDR-01`
-
-Stok per alat (maksimal 10 `item_ids`).
-
-```json
-{
-  "data": [
-    {
-      "item_id": "TND-03",
-      "name": "Tenda Dome Kapasitas 4",
-      "ready": 3,
-      "kotor": 2,
-      "dicuci": 1,
-      "rusak": 0,
-      "diperbaiki": 0,
-      "total": 6
-    }
-  ],
-  "as_of": "2026-12-02T08:15:00Z"
-}
+```js
+const assistantToken = jwt.sign(
+  { id: req.user.id, role: req.user.role, scope: 'assistant:read' },
+  env.jwtSecret,
+  { subject: String(req.user.id), audience: 'assistant', expiresIn: 60 }
+);
 ```
 
-- **`ready` = `stok_tersedia` dikurangi jumlah `item_pesanan.jumlah_sewa` pada pesanan berstatus `DIAMBIL` untuk alat itu.** Kolom `stok_tersedia` tidak berubah saat pesanan berstatus `DIAMBIL`, jadi tanpa pengurangan ini unit yang sedang disewa terhitung ready. Ringkasan dashboard (`getStockSummary`) sudah memakai pengurangan ini untuk total; rincian per alat (`getStockConditions`) belum.
-- Membungkus `getStockConditions` dengan penyesuaian di atas.
+- Token login pegawai **tidak** diteruskan ke layanan AI, karena umurnya 8 jam dan bisa dipakai untuk mengubah data.
+- Layanan AI meneruskan token tanpa memverifikasi, tidak menyimpan, tidak mencatat ke log, dan tidak mengirimnya ke LLM. Layanan AI tidak memegang `JWT_SECRET` dan tidak membaca database.
 
-### 2. `GET /assistant/items?item_ids=TND-03,TDR-01`
+## 3. Penjaga cakupan
 
-Info alat (maksimal 10 `item_ids`).
+Tanpa penjaga ini, token asisten diterima di semua route pegawai, termasuk yang mengubah data. Token diverifikasi di **dua** tempat, jadi pemeriksaannya perlu dipasang di keduanya:
 
-```json
-{
-  "data": [
-    {
-      "item_id": "TND-03",
-      "name": "Tenda Dome Kapasitas 4",
-      "category": "Tenda",
-      "capacity": "4-5 Orang",
-      "price_per_day": 50000,
-      "price_3day": 135000
-    }
-  ]
-}
+- `authenticate` (`auth.middleware.js`)
+- `apiKeyOrJwtAuth` (`apiKey.middleware.js`), yang melindungi `GET /exports/orders`
+
+```js
+const ASSISTANT_READ_PATHS = ['/api/v1/items', '/api/v1/orders', '/api/v1/recaps'];
+
+const isAssistantScopeViolation = (req, payload) =>
+  payload.scope === 'assistant:read' &&
+  (req.method !== 'GET' || !ASSISTANT_READ_PATHS.includes(req.baseUrl));
 ```
 
-### 3. `GET /assistant/daily-recap?date=2026-12-02`
+Setelah `jwt.verify` berhasil, jika fungsi ini bernilai `true`, balas 403 (`FORBIDDEN`). Pemeriksaannya diletakkan di luar `try/catch` verifikasi supaya tidak berubah menjadi 401.
 
-Rekap harian. `date` opsional (default hari ini WIB). Membungkus `getDailyRecap`.
+Potongan ini sudah dicoba di aplikasi Express kecil (Express 4 dan jsonwebtoken 9), belum di `sabana-web`:
 
-```json
-{
-  "data": {
-    "date": "2026-12-02",
-    "to_prepare": 3,
-    "pickups": 5,
-    "returns": 4,
-    "out": 9,
-    "overdue": 2,
-    "orders": [
-      { "order_id": "ORD-202612-004", "kind": "overdue", "detail": "terlambat 2 hari" },
-      { "order_id": "ORD-202612-015", "kind": "pickup", "detail": "ambil 09.00" }
-    ]
-  },
-  "as_of": "2026-12-02T08:15:00Z"
-}
-```
+| Permintaan | Token asisten | Token pegawai |
+| --- | --- | --- |
+| `GET /items/:id`, `GET /orders`, `GET /orders/:id`, `GET /recaps/daily` | 200 | 200 |
+| `POST /orders`, `PATCH /orders/:id/status`, `DELETE /items/:id`, `PATCH /auth/me` | 403 | 200 |
+| `GET /chat-extractions`, `GET /exports/orders`, `GET /stock-conditions` | 403 | 200 |
 
-- `orders` diurutkan menurut urgensi (terlambat dulu, lalu jadwal ambil terdekat) dan dibatasi 20 baris; layanan AI menampilkan 5.
-- `kind`: `overdue`, `pickup`, `return`, `prepare`.
+## Route yang dipakai layanan AI
 
-### 4. `GET /assistant/orders?code=ORD-202612-007` atau `?status=DIAMBIL` atau `?customer_name=Rani`
+Tidak ada perubahan yang diminta pada route ini.
 
-Cari pesanan. Tepat satu dari `code`, `status`, atau `customer_name`. Maksimal 10 hasil.
+| Fungsi asisten | Route | Yang diolah layanan AI |
+| --- | --- | --- |
+| `cari_stok` | `GET /items/{item_id}` per alat (maksimal 10), dan `GET /orders?status=DIAMBIL&include_details=true&limit=100` | Jumlah per kondisi, dan rumus ready di bawah |
+| `info_alat` | Tidak ada | Harga, kapasitas, dan kategori sudah ada di `catalog` |
+| `rekap_harian` | `GET /recaps/daily?date=YYYY-MM-DD` | Mengurutkan (terlambat dulu) dan memotong menjadi 5 baris |
+| `cari_pesanan`, kode | `GET /orders/{order_id}` | Menyaring field |
+| `cari_pesanan`, status | `GET /orders?status=...&include_details=true&limit=5` | Menyaring field; total dari `pagination.total_items` |
+| `cari_pesanan`, nama | `GET /orders?q=...&include_details=true&limit=100` | Mencocokkan ulang ke nama pelanggan, karena `q` juga mencari kode dan nomor WhatsApp |
 
-```json
-{
-  "data": [
-    {
-      "order_id": "ORD-202612-007",
-      "status": "DIAMBIL",
-      "pickup_date": "2026-12-01",
-      "return_date": "2026-12-03",
-      "customer_name": "Rani S.",
-      "items": [
-        { "item_id": "TND-03", "name": "Tenda Dome Kapasitas 4", "quantity": 1 }
-      ],
-      "collateral": { "type": "KTP", "status": "DITAHAN" },
-      "is_overdue": false
-    }
-  ],
-  "total": 1,
-  "as_of": "2026-12-02T08:15:00Z"
-}
-```
+**Rumus ready (menunggu jawaban Full Stack).** Asumsi sementara: `ready` = `stok_tersedia` dikurangi `jumlah_sewa` pada pesanan `DIAMBIL` untuk alat itu, sama seperti `getStockSummary`. Jika pegawai sudah mengurangi `total_stok` secara manual saat alat keluar, pengurangan ini dihapus.
 
-- `customer_name` pada **respons** ditampilkan sebagian (nama depan + inisial belakang), tanpa nomor WhatsApp. Pencarian `customer_name` pada **permintaan** memakai pencocokan sebagian, tidak peka huruf besar, di tabel `pelanggan`.
-- `collateral` berasal dari tabel `jaminan` (`jenis_identitas`, `status_titip`); null bila belum dicatat.
-- `status`: `DIAJUKAN`, `DISIAPKAN`, `DIAMBIL`, `DIKEMBALIKAN`, `BATAL`.
+**Kode pesanan.** `generateOrderId` memakai empat digit (`ORD-202612-0007`). Jika pegawai mengetik lebih pendek, misalnya `ORD-202612-007`, layanan AI mencoba kode itu dulu, lalu versi empat digit.
+
+## Penyaringan data pribadi di layanan AI
+
+Respons `/orders` dan `/recaps` memuat nomor WhatsApp, nama lengkap, biaya, dan catatan. Layanan AI hanya mengambil field dalam daftar putih sesaat setelah respons diterima. Field lain dibuang, dan respons mentah tidak masuk log maupun LLM.
+
+| Data | Field yang diambil |
+| --- | --- |
+| Alat | `item_id`, `name`, `total_stok`, `stok_tersedia`, `stok_kotor`, `stok_dicuci`, `stok_rusak`, `stok_diperbaiki` |
+| Pesanan | `id`, `status`, `pickup_date`, `return_date`, `customer_name` |
+| Barang pesanan | `item_id`, `item_name`, `quantity` |
+| Jaminan | `collateral.type`, `collateral.status` |
+| Rekap | `date`, `summary`, dan field pesanan di atas untuk tiap kelompok |
+
+`customer_name` ditampilkan sebagian di jawaban (nama depan dan inisial, misalnya "Rani S."). Catatan jaminan dan catatan pesanan tidak diambil.
 
 ## Kode galat
 
-Mengikuti format galat backend yang ada. Yang relevan untuk layanan AI:
-
 | HTTP | Arti | Perilaku layanan AI |
 | --- | --- | --- |
-| 401 | Token tidak ada, kedaluwarsa, atau cakupan salah | Jawaban `error` ("Data belum bisa diambil") |
-| 404 | Tidak ada hasil untuk `code` atau `item_id` | Jawaban `answered` dengan hasil kosong |
+| 401 atau 403 | Token kedaluwarsa, tidak sah, atau di luar cakupan | Jawaban `error` ("Data belum bisa diambil") |
+| 404 | Kode pesanan atau alat tidak ditemukan | Jawaban `answered` dengan hasil kosong |
 | 422 | Parameter tidak valid | Jawaban `error`; dicatat sebagai bug integrasi |
-| 5xx atau timeout (layanan AI menunggu maksimal 3 detik per route) | Backend bermasalah | Jawaban `error` |
+| 429, 5xx, atau timeout (maksimal 3 detik per panggilan) | Backend sibuk atau bermasalah | Jawaban `error` |
+
+Satu pertanyaan biasanya menghasilkan satu sampai empat panggilan. Semuanya datang dari satu alamat IP layanan AI, jadi ikut terhitung dalam `globalLimiter` (2.000 permintaan per 15 menit per IP).
+
+## Perubahan route yang perlu dikabarkan
+
+Layanan AI sekarang bergantung pada nama field di tabel daftar putih. Tolong kabari AI Engineering sebelum mengganti nama atau menghapus field tersebut. Parameter `include_details` di `GET /orders` juga belum tercatat di `openapi.app.yaml`, jadi sebaiknya ditambahkan.
 
 ## Hal yang perlu disepakati dengan Full Stack
 
-1. Nama dan bentuk route, dan apakah `/assistant` dipakai atau diganti.
-2. Rumus `ready` (pengurangan unit `DIAMBIL`) dan tempat menghitungnya.
-3. Umur token turunan (usulan 60 detik) dan siapa yang menulis fungsi pembuatnya.
-4. Format penulisan nomor urut pada kode resi (`ORD-YYYYMM-N`): dengan atau tanpa nol di depan.
-5. Target waktu: route siap sekitar **5-6 Desember**, uji sistem 7-8 Desember.
+1. Route `POST /assistant/ask`, token 60 detik, dan penjaga cakupan (bagian 1 sampai 3).
+2. Saat pesanan `DIAMBIL`, apakah `total_stok` dikurangi manual atau dibiarkan? Jawabannya menentukan rumus ready.
+3. Target waktu 5-6 Desember.
