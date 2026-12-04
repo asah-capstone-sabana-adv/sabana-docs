@@ -1,17 +1,18 @@
 openapi: 3.0.3
 info:
   title: API Layanan AI Sabana Adventure
-  version: 0.2.0
+  version: 0.4.0
   description: |
     Spesifikasi REST API untuk Layanan AI Python (FastAPI / Uvicorn).
     Layanan ini bertugas melakukan ekstraksi entitas NLP dan pencocokan katalog alat luar ruang
     dari teks percakapan pelanggan. Layanan ini hanya dipanggil oleh backend dan tidak menulis ke database.
+    Sejak 0.4.0 layanan ini juga menjawab pertanyaan pegawai tentang data operasional toko (asisten).
 
 servers:
   - url: http://localhost:8001
     description: Server microservice AI lokal (FastAPI port 8001 di laptop)
-  - url: http://ai:8001
-    description: Jaringan internal Docker Compose (nama container "ai" dipanggil oleh backend)
+  - url: http://ai-service:8001
+    description: Jaringan internal Docker Compose (nama service "ai-service" dipanggil oleh backend)
   - url: http://localhost:4011
     description: Prism mock server lokal untuk Layanan AI (agar backend bisa tes tanpa tunggu model AI)
   - url: https://ai.sabana-adventure.example.com
@@ -22,6 +23,8 @@ tags:
     description: Pemeriksaan kesiapan model inferensi AI dan status layanan.
   - name: Extraction
     description: Ekstraksi entitas pesanan dan pencocokan katalog alat luar ruang.
+  - name: Assistant
+    description: Tanya jawab pegawai tentang stok, harga alat, rekap harian, dan pesanan (hanya membaca data).
 
 security:
   - apiKeyAuth: []
@@ -29,10 +32,12 @@ security:
 paths:
   /health:
     get:
-      summary: Pemeriksaan kesehatan layanan AI
+      summary: Liveness probe layanan AI
       description: |
-        Endpoint probe kesiapan layanan microservice AI dan status pemuatan model NLP ke memori.
-      operationId: getAiHealth
+        Memeriksa apakah proses layanan AI hidup. Selalu 200 selama server bisa melayani request,
+        termasuk saat model gagal dimuat; `model_loaded` hanya informasi.
+        Untuk memeriksa kesiapan melayani ekstraksi, pakai `GET /health/ready`.
+      operationId: getAiLiveness
       tags:
         - Health
       x-feature: "Fitur 3"
@@ -41,53 +46,62 @@ paths:
       security: []
       responses:
         "200":
-          description: Layanan AI siap melayani inferensi ekstraksi.
+          description: Proses layanan AI hidup.
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - status
-                  - model_loaded
-                  - version
-                properties:
-                  status:
-                    type: string
-                    example: "UP"
-                  model_loaded:
-                    type: boolean
-                    example: true
-                  version:
-                    type: string
-                    example: "0.2.0"
+                $ref: "#/components/schemas/LivenessResponse"
               example:
                 status: "UP"
                 model_loaded: true
-                version: "0.2.0"
-        "503":
-          description: Model AI belum siap atau memori inferensi tidak mencukupi.
+                version: "0.1.0"
+                uptime_seconds: 112.02
+                timestamp: "2026-11-27T15:01:23Z"
+
+  /health/ready:
+    get:
+      summary: Readiness probe layanan AI
+      description: |
+        Memeriksa apakah layanan AI siap melayani ekstraksi: konfigurasi valid dan model termuat.
+        Dipakai oleh healthcheck kontainer dan platform hosting. Mengembalikan 503 bila minimal
+        satu dependensi DOWN, misalnya model gagal dimuat saat start; pada keadaan itu
+        `POST /v1/extract-order` membalas 503 `AI_UNAVAILABLE`.
+      operationId: getAiReadiness
+      tags:
+        - Health
+      x-feature: "Fitur 3"
+      x-subfeature: "3.2"
+      x-priority: "P0"
+      security: []
+      responses:
+        "200":
+          description: Siap melayani (status UP, atau DEGRADED tetapi masih bisa melayani).
           content:
             application/json:
               schema:
-                type: object
-                required:
-                  - status
-                  - model_loaded
-                  - version
-                properties:
-                  status:
-                    type: string
-                    example: "DOWN"
-                  model_loaded:
-                    type: boolean
-                    example: false
-                  version:
-                    type: string
-                    example: "0.2.0"
+                $ref: "#/components/schemas/ReadinessResponse"
+              example:
+                status: "UP"
+                version: "0.1.0"
+                uptime_seconds: 112.02
+                timestamp: "2026-11-27T15:01:23Z"
+                dependencies:
+                  config: "UP"
+                  model: "UP"
+        "503":
+          description: Tidak siap melayani; minimal satu dependensi DOWN.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessResponse"
               example:
                 status: "DOWN"
-                model_loaded: false
-                version: "0.2.0"
+                version: "0.1.0"
+                uptime_seconds: 45.6
+                timestamp: "2026-11-27T13:39:41Z"
+                dependencies:
+                  config: "UP"
+                  model: "DOWN"
 
   /v1/extract-order:
     post:
@@ -295,6 +309,249 @@ paths:
                 code: "AI_TIMEOUT"
                 message: "Batas waktu inferensi model AI terlampaui"
 
+  /v1/assistant/ask:
+    post:
+      summary: Jawab pertanyaan pegawai tentang data operasional toko
+      description: |
+        Menerima satu pertanyaan pegawai (bahasa Indonesia) dan mengembalikan jawaban singkat
+        beserta kartu data. Layanan AI memilih fungsi, mengambil data dari route baca backend yang
+        sudah ada (`/items`, `/orders`, `/recaps`; lihat `contracts/proposal.assistant-read-routes.md`),
+        menyaring field, lalu menyusun jawaban dari templat atau LLM. Asisten hanya membaca data.
+
+        Fungsi MVP: `cari_stok`, `info_alat`, `rekap_harian`, `cari_pesanan` (termasuk status jaminan,
+        dapat dicari lewat kode resi, status, atau nama pelanggan). Pertanyaan di luar fungsi itu dijawab `rejected`.
+
+        Aturan integrasi:
+        1. Autentikasi memakai dua header. `X-API-Key` mengotorisasi backend ke layanan AI. `Authorization: Bearer <token turunan>` adalah token pendek yang dibuat backend per pertanyaan (umur 60 detik, cakupan `assistant:read`, `sub` = pegawai). Backend membatasi token ini ke `GET` pada `/items`, `/orders`, dan `/recaps`. Layanan AI meneruskan token ini ke route tersebut tanpa memverifikasi, tidak menyimpan, tidak mencatatnya ke log, dan tidak mengirimnya ke LLM.
+        2. Hasil bisnis dikembalikan dengan HTTP 200 dan `status`: `answered`, `clarify`, `rejected`, atau `error`. Penolakan (`rejected`) adalah jawaban asisten, bukan galat HTTP. `error` dipakai bila route baca backend gagal atau terlambat. Galat transport memakai kode HTTP: 401, 422, 503, 504.
+        3. `answer` netral dan ringkas: satu kalimat per alat untuk `cari_stok` dan `info_alat`, satu sampai tiga kalimat untuk fungsi lain. Rincian ada di `data`, tidak di kalimat.
+        4. `data` (kartu data) memakai satu bentuk umum: daftar baris `label` dan `value`. Maksimal 5 baris. `truncated` bernilai true dan `total_rows` lebih besar dari jumlah baris bila dipotong. `as_of` adalah waktu data diambil.
+        5. `options` berisi tombol pilihan untuk `clarify`. Bila tombol diketuk, backend mengirim `options[].query` sebagai pertanyaan baru. Tidak ada riwayat percakapan di MVP.
+        6. Untuk `cari_stok` dan `info_alat`, nama alat yang ambigu menampilkan semua kandidat (maksimal 3) sebagai baris data. `clarify` hanya dipakai bila kandidat tidak ada atau terlalu lemah. Satu pertanyaan menampilkan maksimal 5 alat, termasuk kandidat. Bila lebih, 5 alat pertama dijawab dan `answer` ditambah satu kalimat yang menyebut alat yang belum dicek.
+        7. `cari_stok` dan `info_alat` selalu dijawab dari templat (`meta.answered_by` = `template`).
+        8. `meta.function` dan `meta.args` diisi backend ke riwayat pertanyaan. Keduanya null bila pertanyaan ditolak sebelum fungsi dipilih.
+        9. Header `X-Request-ID` dikembalikan pada `meta.request_id`. Jika header tidak dikirim, layanan AI membuat id sendiri. Backend memakai id ini untuk tombol umpan balik Benar dan Salah.
+        10. Teks pertanyaan diproses di memori dan tidak dicatat ke log.
+        11. Batas waktu: backend menunggu maksimal 15 detik. Layanan AI menjawab dalam 8 sampai 10 detik; bila LLM lambat atau kuota habis, jawaban dari templat.
+      operationId: askAssistant
+      tags:
+        - Assistant
+      security:
+        - apiKeyAuth: []
+          delegationToken: []
+      parameters:
+        - name: X-Request-ID
+          in: header
+          required: false
+          description: ID pelacakan permintaan terdistribusi dari backend Express.
+          schema:
+            type: string
+            example: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AskRequest"
+            example:
+              question: "stok tenda 4 orang sama sleeping bag"
+              today: "2026-12-02"
+              catalog_version: "2026-12-02T08:00:00Z"
+              catalog:
+                - item_id: "TND-03"
+                  name: "Tenda Dome Kapasitas 4"
+                  category: "Tenda"
+                  capacity: "4-5 Orang"
+                - item_id: "TDR-01"
+                  name: "Sleeping Bag Polar Standar"
+                  category: "Tidur"
+      responses:
+        "200":
+          description: |
+            Jawaban asisten. Periksa `status` untuk menentukan tampilan: `answered` (jawaban dan kartu data),
+            `clarify` (minta pilihan lewat `options`), `rejected` (di luar kemampuan asisten), atau
+            `error` (data belum bisa diambil).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AskResponse"
+              examples:
+                answered:
+                  summary: Stok dua alat
+                  value:
+                    status: "answered"
+                    answer: "Tenda 4 orang: 3 unit ready. Sleeping bag: 5 unit ready."
+                    data:
+                      function: "cari_stok"
+                      as_of: "2026-12-02T08:15:00Z"
+                      rows:
+                        - label: "Tenda Dome Kapasitas 4"
+                          value: "ready 3 · kotor 2 · dicuci 1"
+                        - label: "Sleeping Bag Polar Standar"
+                          value: "ready 5 · kotor 1"
+                      total_rows: 2
+                      truncated: false
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "cari_stok"
+                      args:
+                        item_ids: ["TND-03", "TDR-01"]
+                      answered_by: "template"
+                      router_confidence: 0.94
+                ambiguous_item:
+                  summary: Nama alat ambigu, semua kandidat ditampilkan
+                  value:
+                    status: "answered"
+                    answer: "SB cocok ke 2 alat. Sleeping Bag Polar Standar: 5 unit ready. Sleeping Bag Polar Bulu Tebal: 2 unit ready."
+                    data:
+                      function: "cari_stok"
+                      as_of: "2026-12-02T08:15:00Z"
+                      rows:
+                        - label: "Sleeping Bag Polar Standar"
+                          value: "ready 5 · kotor 1"
+                        - label: "Sleeping Bag Polar Bulu Tebal"
+                          value: "ready 2"
+                      total_rows: 2
+                      truncated: false
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "cari_stok"
+                      args:
+                        item_ids: ["TDR-01", "TDR-02"]
+                      answered_by: "template"
+                      router_confidence: 0.91
+                truncated_rows:
+                  summary: Hasil lebih dari 5 baris dipotong
+                  value:
+                    status: "answered"
+                    answer: "Hari ini 12 pesanan diambil, 3 terlambat kembali."
+                    data:
+                      function: "rekap_harian"
+                      as_of: "2026-12-02T08:15:00Z"
+                      rows:
+                        - label: "ORD-202612-004"
+                          value: "terlambat 2 hari"
+                        - label: "ORD-202612-009"
+                          value: "terlambat 1 hari"
+                        - label: "ORD-202612-011"
+                          value: "terlambat 1 hari"
+                        - label: "ORD-202612-015"
+                          value: "jadwal ambil · Rani S."
+                        - label: "ORD-202612-016"
+                          value: "jadwal ambil · Dika P."
+                      total_rows: 12
+                      truncated: true
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "rekap_harian"
+                      args:
+                        date: "2026-12-02"
+                      answered_by: "llm"
+                      router_confidence: 0.97
+                clarify:
+                  summary: Fungsi ragu, pegawai memilih
+                  value:
+                    status: "clarify"
+                    answer: "Maksudnya yang mana?"
+                    data: null
+                    options:
+                      - label: "Stok tenda"
+                        query: "stok tenda"
+                      - label: "Harga sewa tenda"
+                        query: "harga sewa tenda"
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: null
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: 0.41
+                rejected:
+                  summary: Di luar kemampuan asisten
+                  value:
+                    status: "rejected"
+                    answer: "Pertanyaan di luar kemampuan asisten. Coba tanya stok, harga alat, rekap harian, atau pesanan."
+                    data: null
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: null
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: null
+                error:
+                  summary: Route baca backend gagal
+                  value:
+                    status: "error"
+                    answer: "Data belum bisa diambil, coba lagi."
+                    data: null
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "cari_stok"
+                      args:
+                        item_ids: ["TND-03"]
+                      answered_by: "template"
+                      router_confidence: 0.94
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "422":
+          description: Payload tidak sesuai skema atau melanggar batas validasi (HTTP 422).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                question_too_long:
+                  summary: Pertanyaan melebihi batas
+                  value:
+                    code: "VALIDATION_ERROR"
+                    message: "Pertanyaan terlalu panjang (maksimal 500 karakter)"
+                    details:
+                      - field: "question"
+                        code: "MAX_LENGTH"
+                        message: "Panjang karakter pertanyaan maksimal 500 karakter"
+                empty_catalog:
+                  summary: Katalog alat tidak disertakan
+                  value:
+                    code: "VALIDATION_ERROR"
+                    message: "Katalog alat wajib disertakan"
+                    details:
+                      - field: "catalog"
+                        code: "REQUIRED"
+                        message: "Katalog alat aktif tidak boleh kosong"
+        "500":
+          description: Kesalahan internal pada layanan AI.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "INTERNAL_SERVER_ERROR"
+                message: "Terjadi kesalahan internal saat memproses pertanyaan"
+        "503":
+          description: Layanan AI belum siap atau tidak tersedia.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "AI_UNAVAILABLE"
+                message: "Layanan asisten belum siap"
+        "504":
+          description: Pemrosesan melebihi batas waktu.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "AI_TIMEOUT"
+                message: "Batas waktu pemrosesan terlampaui"
+
 components:
   securitySchemes:
     apiKeyAuth:
@@ -304,13 +561,22 @@ components:
       description: |
         Kunci API rahasia untuk otorisasi komunikasi privat mesin-ke-mesin antara backend Express dan microservice AI.
 
+    delegationToken:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        Token turunan berumur pendek yang dibuat backend Express per pertanyaan asisten
+        (umur 60 detik, `scope` = `assistant:read`, `sub` = pegawai yang bertanya). Layanan AI hanya meneruskannya
+        ke route baca backend; layanan AI tidak memegang `JWT_SECRET` dan tidak memverifikasi token.
+
   schemas:
     CatalogItem:
       type: object
       description: |
         Representasi ringkas data alat sewa dari katalog untuk referensi pencocokan AI.
-        Layanan AI hanya memakai item_id, name, category, dan capacity. Field harga boleh dikirim
-        tetapi diabaikan.
+        Ekstraksi hanya memakai item_id, name, category, dan capacity. Asisten juga memakai
+        price_per_day dan price_3day untuk menjawab pertanyaan harga.
       required:
         - item_id
         - name
@@ -336,7 +602,7 @@ components:
         price_per_day:
           type: integer
           minimum: 0
-          description: Tarif sewa harian paket 2H1M dalam integer rupiah (opsional, diabaikan layanan AI).
+          description: Tarif sewa harian paket 2H1M dalam integer rupiah (opsional, dipakai asisten).
           example: 50000
         price_3day:
           type: integer
@@ -622,6 +888,260 @@ components:
           description: Rincian kesalahan per atribut (opsional).
           items:
             $ref: "#/components/schemas/ErrorDetail"
+
+    HealthStatus:
+      type: string
+      description: |
+        Status kesehatan. UP dan DOWN dipakai liveness dan readiness; DEGRADED hanya readiness
+        (masih bisa melayani dengan sebagian kemampuan).
+      enum:
+        - UP
+        - DEGRADED
+        - DOWN
+
+    LivenessResponse:
+      type: object
+      description: Respons liveness probe (`GET /health`).
+      required:
+        - status
+        - model_loaded
+        - version
+        - uptime_seconds
+        - timestamp
+      properties:
+        status:
+          $ref: "#/components/schemas/HealthStatus"
+        model_loaded:
+          type: boolean
+          description: Model pencocokan termuat di memori. Informasi saja; tidak mengubah kode HTTP.
+        version:
+          type: string
+          description: Versi layanan AI (dari pyproject.toml).
+          example: "0.1.0"
+        uptime_seconds:
+          type: number
+          description: Lama proses berjalan, dalam detik.
+        timestamp:
+          type: string
+          format: date-time
+          description: Waktu respons dibuat (UTC).
+
+    ReadinessResponse:
+      type: object
+      description: Respons readiness probe (`GET /health/ready`).
+      required:
+        - status
+        - version
+        - uptime_seconds
+        - timestamp
+        - dependencies
+      properties:
+        status:
+          $ref: "#/components/schemas/HealthStatus"
+        version:
+          type: string
+          description: Versi layanan AI (dari pyproject.toml).
+          example: "0.1.0"
+        uptime_seconds:
+          type: number
+          description: Lama proses berjalan, dalam detik.
+        timestamp:
+          type: string
+          format: date-time
+          description: Waktu respons dibuat (UTC).
+        dependencies:
+          type: object
+          description: Status per dependensi yang diperiksa.
+          required:
+            - config
+            - model
+          properties:
+            config:
+              $ref: "#/components/schemas/HealthStatus"
+            model:
+              $ref: "#/components/schemas/HealthStatus"
+
+    AssistantStatus:
+      type: string
+      enum: [answered, clarify, rejected, error]
+      description: |
+        Jenis hasil. `answered`: jawaban dan kartu data. `clarify`: minta pilihan lewat `options`.
+        `rejected`: di luar kemampuan asisten. `error`: data belum bisa diambil.
+
+    AssistantFunction:
+      type: string
+      enum: [cari_stok, info_alat, rekap_harian, cari_pesanan]
+      description: Fungsi baca yang dipilih router.
+
+    AnsweredBy:
+      type: string
+      enum: [template, llm]
+      description: Cara jawaban disusun. Dipakai untuk metering dan riwayat, tidak ditampilkan ke pegawai.
+
+    AskRequest:
+      type: object
+      description: Satu pertanyaan pegawai. Tidak ada riwayat percakapan di MVP.
+      required:
+        - question
+        - catalog
+        - catalog_version
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Pertanyaan pegawai dalam bahasa Indonesia. Teks lebih dari 500 karakter ditolak (422).
+          example: "stok tenda 4 orang sama sleeping bag"
+        today:
+          type: string
+          format: date
+          nullable: true
+          description: |
+            Tanggal acuan (YYYY-MM-DD) untuk "hari ini", "besok", dan "minggu ini". Opsional.
+            Jika tidak dikirim, layanan AI memakai tanggal server di zona WIB (Asia/Jakarta).
+          example: "2026-12-02"
+        catalog_version:
+          type: string
+          format: date-time
+          description: Waktu pembaruan katalog acuan.
+          example: "2026-12-02T08:00:00Z"
+        catalog:
+          type: array
+          minItems: 1
+          maxItems: 500
+          description: Daftar alat aktif untuk mencocokkan nama alat di pertanyaan.
+          items:
+            $ref: "#/components/schemas/CatalogItem"
+
+    DataRow:
+      type: object
+      required:
+        - label
+        - value
+      properties:
+        label:
+          type: string
+          description: Nama baris, mis. nama alat atau kode resi.
+          example: "Tenda Dome Kapasitas 4"
+        value:
+          type: string
+          description: Isi baris dalam satu teks pendek.
+          example: "ready 3 · kotor 2 · dicuci 1"
+
+    DataCard:
+      type: object
+      description: Kartu data satu bentuk umum, ditampilkan backend apa adanya.
+      required:
+        - function
+        - as_of
+        - rows
+        - total_rows
+        - truncated
+      properties:
+        function:
+          $ref: "#/components/schemas/AssistantFunction"
+        as_of:
+          type: string
+          format: date-time
+          description: Waktu data diambil dari backend.
+          example: "2026-12-02T08:15:00Z"
+        rows:
+          type: array
+          maxItems: 5
+          description: Baris yang ditampilkan, maksimal 5.
+          items:
+            $ref: "#/components/schemas/DataRow"
+        total_rows:
+          type: integer
+          minimum: 0
+          description: Jumlah baris sebelum dipotong.
+          example: 2
+        truncated:
+          type: boolean
+          description: True bila baris dipotong dari `total_rows`. Backend menampilkan tautan ke halaman terkait.
+          example: false
+
+    Option:
+      type: object
+      description: Tombol pilihan.
+      required:
+        - label
+        - query
+      properties:
+        label:
+          type: string
+          description: Teks pada tombol.
+          example: "Stok tenda"
+        query:
+          type: string
+          description: Pertanyaan yang dikirim sebagai permintaan baru bila tombol diketuk.
+          example: "stok tenda"
+
+    AskMeta:
+      type: object
+      description: Metadata jawaban. Backend menyimpan `function`, `args`, dan `router_confidence` ke riwayat pertanyaan.
+      required:
+        - request_id
+        - function
+        - args
+        - answered_by
+        - router_confidence
+      properties:
+        request_id:
+          type: string
+          description: |
+            Nilai header X-Request-ID dari backend. Jika header tidak dikirim, layanan AI membuat id sendiri.
+            Dipakai untuk menghubungkan tombol umpan balik Benar dan Salah ke baris riwayat.
+          example: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+        function:
+          allOf:
+            - $ref: "#/components/schemas/AssistantFunction"
+          nullable: true
+          description: Fungsi yang dipilih. Null bila pertanyaan ditolak atau ragu sebelum fungsi dipilih.
+        args:
+          type: object
+          additionalProperties: true
+          description: Argumen hasil ekstraksi (mis. `item_ids`, `date`, `order_code`). Kosong bila tidak ada.
+          example:
+            item_ids: ["TND-03", "TDR-01"]
+        answered_by:
+          $ref: "#/components/schemas/AnsweredBy"
+        router_confidence:
+          type: number
+          format: float
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: Keyakinan router untuk fungsi terpilih. Null bila tidak ada.
+          example: 0.94
+
+    AskResponse:
+      type: object
+      description: Jawaban asisten. Hasil bisnis dikembalikan dengan HTTP 200.
+      required:
+        - status
+        - answer
+        - data
+        - meta
+      properties:
+        status:
+          $ref: "#/components/schemas/AssistantStatus"
+        answer:
+          type: string
+          description: Jawaban singkat, netral, dan ringkas.
+          example: "Tenda 4 orang: 3 unit ready."
+        data:
+          allOf:
+            - $ref: "#/components/schemas/DataCard"
+          nullable: true
+          description: Kartu data. Null untuk `clarify`, `rejected`, dan `error`.
+        options:
+          type: array
+          description: Tombol pilihan. Kosong bila tidak ada.
+          items:
+            $ref: "#/components/schemas/Option"
+        meta:
+          $ref: "#/components/schemas/AskMeta"
 
   responses:
     BadRequest:

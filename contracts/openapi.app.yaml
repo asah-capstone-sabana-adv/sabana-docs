@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: API Admin Dashboard Sabana Adventure Jombor
-  version: 0.1.0
+  version: 0.2.0
   description: |
     Spesifikasi REST API untuk Backend Express Admin Dashboard Sabana Adventure Jombor (Capstone Asah 2026, Tim A26-CS204).
     Dokumen ini dirancang berdasarkan skema basis data Entitas Relasional Database yang telah dibuat oleh Tim Data Science.
@@ -25,6 +25,8 @@ tags:
     description: Manajemen transaksi sewa alat luar ruang dan mesin status pesanan.
   - name: ChatExtractions
     description: Ekstraksi draf pesanan dari chat WhatsApp menggunakan microservice AI.
+  - name: Assistant
+    description: Asisten operasional pegawai berbasis AI (tanya jawab stok, pesanan, dan rekap harian).
   - name: Recaps
     description: Rekap harian operasional toko (disiapkan, diambil, dikembalikan, terlambat).
   - name: Overview
@@ -310,7 +312,10 @@ paths:
       description: |
         Mengambil daftar inventaris katalog alat sewa luar ruang dengan dukungan paginasi, pencarian teks bebas (q),
         filter kategori, dan status keaktifan alat.
-        Response wajib memuat meta.catalog_version yang diturunkan dari updated_at terbaru seluruh alat .
+        Response wajib memuat meta.catalog_version yang diturunkan dari updated_at terbaru seluruh alat.
+        Catatan stok (Issue #118): `available_stock` merepresentasikan kolom virtual `stok_tersedia` di database
+        (`total_stok - stok_kotor - stok_dicuci - stok_rusak - stok_diperbaiki`) dan tidak dikurangi secara langsung
+        oleh pesanan berstatus `DIAMBIL` atau `DISIAPKAN`.
       operationId: getItems
       tags:
         - Items
@@ -475,6 +480,8 @@ paths:
       summary: Daftar seluruh nama kategori alat yang ada
       description: |
         Mengambil daftar seluruh kategori alat luar ruang aktif untuk kebutuhan dropdown filter pada antarmuka.
+        Respons mendukung server-side in-memory TTL cache (header `Cache-Control` dan `X-Cache: HIT|MISS`)
+        dengan invalidasi otomatis saat katalog alat diperbarui.
       operationId: getItemCategories
       tags:
         - Items
@@ -749,6 +756,17 @@ paths:
           schema:
             type: boolean
           example: false
+        - name: include_details
+          in: query
+          description: |
+            Jika bernilai `true`, setiap item pesanan menyertakan rincian lengkap (`items`, `collateral`,
+            `payment_method`, `notes`, `rental_days`) dalam satu respons untuk menghindari pemanggilan N+1
+            (dipakai oleh Frontend dan layanan AI Assistant).
+          required: false
+          schema:
+            type: boolean
+            default: false
+          example: true
       responses:
         "200":
           description: Daftar ringkasan pesanan berhasil diambil.
@@ -1310,6 +1328,7 @@ paths:
       description: |
         Mengambil daftar riwayat pemrosesan ekstraksi draf pesanan dari chat WhatsApp
         yang tersimpan pada tabel `riwayat_ekstraksi_ai` (baik yang berhasil maupun gagal).
+        Hasil difilter berdasarkan pegawai yang sedang login (`id_pegawai = req.user.id`) demi menjaga privasi data.
       operationId: getChatExtractionHistory
       tags:
         - ChatExtractions
@@ -1365,6 +1384,8 @@ paths:
                     $ref: "#/components/schemas/PaginationMeta"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
 
     post:
       summary: Ekstraksi draf pesanan dari percakapan chat WhatsApp
@@ -1432,10 +1453,24 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "422":
           $ref: "#/components/responses/UnprocessableEntity"
+        "500":
+          description: Konfigurasi integrasi layanan AI tidak valid (AI_API_KEY kosong atau ditolak oleh layanan AI).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_config_error:
+                  summary: Kunci AI_API_KEY belum diset atau tidak cocok (401/403 dari layanan AI)
+                  value:
+                    code: "AI_CONFIG_ERROR"
+                    message: "Layanan AI mengalami kendala konfigurasi. Silakan hubungi administrator."
         "502":
-          description: Layanan AI memberikan respon tidak sesuai format.
+          description: Layanan AI memberikan respon tidak sesuai format atau keluaran model tidak sesuai skema.
           content:
             application/json:
               schema:
@@ -1446,6 +1481,11 @@ paths:
                   value:
                     code: "AI_INVALID_RESPONSE"
                     message: "Layanan ekstraksi AI mengembalikan struktur respons yang tidak dikenali"
+                ai_output_invalid:
+                  summary: Keluaran model AI tidak sesuai skema (OUTPUT_INVALID)
+                  value:
+                    code: "AI_OUTPUT_INVALID"
+                    message: "Keluaran model AI tidak sesuai skema. Silakan isi draf pesanan secara manual."
         "503":
           description: Layanan AI tidak dapat dijangkau atau kuota pemanggilan habis.
           content:
@@ -1475,6 +1515,116 @@ paths:
                   value:
                     code: "AI_TIMEOUT"
                     message: "Batas waktu pemrosesan ekstraksi chat pada layanan AI terlampaui"
+
+  /assistant/ask:
+    post:
+      summary: Ajukan pertanyaan operasional ke asisten pegawai berbasis AI
+      description: |
+        Meneruskan pertanyaan staf pegawai ke microservice AI (`POST {AI_SERVICE_URL}/v1/assistant/ask`)
+        dengan batas waktu 15 detik, menyertakan snapshot katalog aktif (`WHERE is_active = 1`) dan tanggal hari ini (Asia/Jakarta).
+        Backend menandatangani token JWT khusus asisten berumur 60 detik (`scope: assistant:read`, `audience: assistant`)
+        yang hanya diizinkan mengakses `GET /api/v1/items`, `GET /api/v1/orders`, dan `GET /api/v1/recaps` (dilindungi penjaga cakupan `403 FORBIDDEN`).
+        Token login pegawai tidak pernah diteruskan ke layanan AI.
+      operationId: askAssistant
+      tags:
+        - Assistant
+      x-feature: "Fitur 3"
+      x-subfeature: "3.4"
+      x-priority: "P1"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AssistantAskInput"
+            example:
+              question: "Stok tenda kapasitas 4 orang hari ini berapa?"
+      responses:
+        "200":
+          description: Jawaban asisten AI diteruskan apa adanya dari layanan AI.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AssistantAskResponse"
+              example:
+                status: "answered"
+                answer: "Tenda Dome Kapasitas 4: 3 unit ready."
+                data:
+                  function: "cari_stok"
+                  as_of: "2026-12-02T08:15:00Z"
+                  rows:
+                    - label: "Tenda Dome Kapasitas 4"
+                      value: "ready 3 · kotor 2 · dicuci 1"
+                  total_rows: 1
+                  truncated: false
+                options: []
+                meta:
+                  request_id: "550e8400-e29b-41d4-a716-446655440000"
+                  function: "cari_stok"
+                  args:
+                    item_ids: ["TND-03"]
+                  answered_by: "template"
+                  router_confidence: 0.94
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "500":
+          description: Konfigurasi integrasi layanan AI tidak valid (`AI_CONFIG_ERROR`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "AI_CONFIG_ERROR"
+                message: "Layanan AI mengalami kendala konfigurasi. Silakan hubungi administrator."
+        "502":
+          description: Respons layanan asisten AI tidak valid atau tidak sesuai skema.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_invalid_response:
+                  summary: Struktur respons asisten AI tidak dikenali
+                  value:
+                    code: "AI_INVALID_RESPONSE"
+                    message: "Layanan asisten AI mengembalikan struktur respons yang tidak dikenali"
+                ai_output_invalid:
+                  summary: Keluaran model AI tidak sesuai skema
+                  value:
+                    code: "AI_OUTPUT_INVALID"
+                    message: "Keluaran model AI tidak sesuai skema. Silakan coba lagi."
+        "503":
+          description: Layanan asisten AI tidak dapat dijangkau atau kuota habis.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              examples:
+                ai_unavailable:
+                  summary: Layanan AI sedang offline atau mengembalikan HTTP 500/503
+                  value:
+                    code: "AI_UNAVAILABLE"
+                    message: "Layanan microservice AI saat ini sedang tidak dapat dijangkau"
+                ai_quota_exceeded:
+                  summary: Kuota inferensi AI telah habis
+                  value:
+                    code: "AI_QUOTA_EXCEEDED"
+                    message: "Batas pemanggilan layanan inferensi AI telah habis"
+        "504":
+          description: Batas waktu pemanggilan layanan asisten AI terlampaui (15 detik).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "AI_TIMEOUT"
+                message: "Batas waktu pemrosesan asisten pada layanan AI terlampaui"
 
   /recaps/daily:
     get:
@@ -2199,7 +2349,8 @@ paths:
       summary: Penyajian insight bisnis berbasis data analitik
       description: |
         Menampilkan ringkasan temuan cerdas dan rekomendasi strategis berkala (bulanan/musiman) yang dihasilkan tim Data Science
-        untuk mendukung keputusan bisnis manajerial toko (misalnya perencanaan pengadaan unit alat dan tren pelanggan).
+        (`forecast.json` dan `ringkasan_rekap_pendapatan.json`) untuk mendukung keputusan bisnis manajerial toko.
+        Respons mendukung server-side in-memory TTL cache (header `Cache-Control` dan `X-Cache: HIT|MISS`).
       operationId: getBusinessInsights
       tags:
         - Insights
@@ -2242,6 +2393,17 @@ paths:
                       recommendation: "Optimalkan penawaran paket sewa akhir pekan 3H2M di media promosi digital."
         "401":
           $ref: "#/components/responses/Unauthorized"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "503":
+          description: Berkas output analitik Data Science belum tersedia atau gagal dimuat.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "DATA_SCIENCE_UNAVAILABLE"
+                message: "Data analitik bisnis saat ini belum tersedia"
 
   /public/items:
     get:
@@ -2249,6 +2411,8 @@ paths:
       description: |
         Akses publik katalog alat sewa luar ruang yang dapat diakses oleh pelanggan tanpa autentikasi login.
         Menampilkan alat aktif dengan informasi harga dan ketersediaan stok siap sewa (tanpa mengekspos stok aset internal toko).
+        Respons mendukung server-side in-memory TTL cache (header `Cache-Control` dan `X-Cache: HIT|MISS`)
+        dengan invalidasi otomatis saat stok atau katalog alat berubah.
       operationId: getPublicItems
       tags:
         - PublicCatalog
@@ -2939,6 +3103,27 @@ components:
           type: string
           format: date-time
           example: "2026-11-28T14:30:00Z"
+        payment_method:
+          $ref: "#/components/schemas/PaymentMethod"
+        notes:
+          type: string
+          nullable: true
+          description: Disertakan saat `include_details=true`.
+        rental_days:
+          type: integer
+          description: Durasi hari sewa; disertakan saat `include_details=true`.
+          example: 2
+        collateral:
+          allOf:
+            - $ref: "#/components/schemas/Collateral"
+          type: object
+          nullable: true
+          description: Informasi jaminan fisik; disertakan saat `include_details=true`.
+        items:
+          type: array
+          description: Daftar rincian item pesanan; disertakan saat `include_details=true`.
+          items:
+            $ref: "#/components/schemas/OrderItem"
 
     StatusHistoryEntry:
       type: object
@@ -3474,6 +3659,146 @@ components:
       properties:
         draft:
           $ref: "#/components/schemas/OrderDraft"
+
+    AssistantAskInput:
+      type: object
+      description: Payload pertanyaan operasional dari staf pegawai ke asisten AI.
+      required:
+        - question
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 500
+          description: Pertanyaan singkat seputar stok, harga alat, rekap harian, atau status pesanan.
+          example: "Stok tenda kapasitas 4 orang hari ini berapa?"
+
+    AssistantOption:
+      type: object
+      description: Opsi klarifikasi atau saran lanjutan dari asisten AI.
+      properties:
+        label:
+          type: string
+          example: "Stok tenda hari ini"
+        query:
+          type: string
+          example: "Stok tenda hari ini berapa?"
+        function_hint:
+          type: string
+          nullable: true
+          enum: [cari_stok, info_alat, rekap_harian, cari_pesanan, null]
+          description: Opsional, disiapkan untuk post-MVP. Layanan AI belum mengirim field ini di MVP.
+          example: "cari_stok"
+
+    AssistantMeta:
+      type: object
+      description: Metadata pelacakan dan routing permintaan asisten AI.
+      properties:
+        request_id:
+          type: string
+          example: "550e8400-e29b-41d4-a716-446655440000"
+        function:
+          type: string
+          nullable: true
+          example: "cari_stok"
+        args:
+          type: object
+          additionalProperties: true
+        answered_by:
+          type: string
+          enum:
+            - template
+            - llm
+          example: "template"
+        router_confidence:
+          type: number
+          format: float
+          nullable: true
+          example: 0.94
+
+    AssistantDataRow:
+      type: object
+      description: Satu baris kartu data asisten.
+      required:
+        - label
+        - value
+      properties:
+        label:
+          type: string
+          example: "Tenda Dome Kapasitas 4"
+        value:
+          type: string
+          example: "ready 3 · kotor 2 · dicuci 1"
+
+    AssistantDataCard:
+      type: object
+      description: Kartu data asisten, sama dengan `DataCard` di `openapi.ai-service.yaml`.
+      required:
+        - function
+        - as_of
+        - rows
+        - total_rows
+        - truncated
+      properties:
+        function:
+          type: string
+          enum:
+            - cari_stok
+            - info_alat
+            - rekap_harian
+            - cari_pesanan
+          example: "cari_stok"
+        as_of:
+          type: string
+          format: date-time
+          description: Waktu data diambil dari backend.
+          example: "2026-12-02T08:15:00Z"
+        rows:
+          type: array
+          maxItems: 5
+          items:
+            $ref: "#/components/schemas/AssistantDataRow"
+        total_rows:
+          type: integer
+          minimum: 0
+          description: Jumlah baris sebelum dipotong.
+          example: 1
+        truncated:
+          type: boolean
+          description: True bila baris dipotong dari `total_rows`.
+          example: false
+
+    AssistantAskResponse:
+      type: object
+      description: Respons asisten operasional pegawai yang diteruskan dari layanan AI.
+      required:
+        - status
+        - answer
+        - data
+        - meta
+      properties:
+        status:
+          type: string
+          enum:
+            - answered
+            - clarify
+            - rejected
+            - error
+          example: "answered"
+        answer:
+          type: string
+          example: "Tenda Dome Kapasitas 4: 3 unit ready."
+        data:
+          allOf:
+            - $ref: "#/components/schemas/AssistantDataCard"
+          nullable: true
+          description: Kartu data. Null untuk `clarify`, `rejected`, dan `error`.
+        options:
+          type: array
+          items:
+            $ref: "#/components/schemas/AssistantOption"
+        meta:
+          $ref: "#/components/schemas/AssistantMeta"
 
     DailyRecapSummary:
       type: object
