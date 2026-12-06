@@ -10,6 +10,8 @@ Folder ini berisi salinan berkas hasil repositori `sabana-data`, sesuai Panduan 
 | `model_forecast.json` | Koefisien model, scaler, interval, tabel kalender | Menghitung ramalan tanpa scikit-learn |
 | `model_forecast.joblib` | Pipeline scikit-learn untuk unit dan pendapatan | Python dengan scikit-learn 1.9.1 |
 | `integrasi_forecast.md` | Struktur tabel `forecast_mingguan`, query, dan aturan pemakaian | Kontrak data |
+| `ringkasan_rekap_pengeluaran.json` | Total dan porsi pengeluaran per jenis, laba operasional kotor, bulan defisit, temuan kualitas data | Ringkasan historis rekap pengeluaran (sub-fitur 6.2) |
+| `integrasi_dasbor.md` | Letak, alur data, definisi angka, dan kontrak `GET /api/v1/dashboard/summary` | Kontrak dasbor pemantauan (Fitur DS 4) |
 
 Sumber: `sabana-data` commit `a413382`. Seluruh transaksi berlabel `sintetis`.
 

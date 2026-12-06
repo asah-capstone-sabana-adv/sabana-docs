@@ -39,6 +39,8 @@ tags:
     description: Ekspor data pesanan sewa teranonimkan untuk analisis tim Data Science.
   - name: Insights
     description: Penyajian insight bisnis berbasis data yang dihasilkan oleh tim Data Science.
+  - name: Dashboard
+    description: Dasbor pemantauan bisnis (Fitur DS 4) yang dihitung langsung dari basis data.
   - name: PublicCatalog
     description: Akses katalog alat publik dan pengajuan pesanan mandiri oleh pelanggan.
 
@@ -2405,6 +2407,80 @@ paths:
                 code: "DATA_SCIENCE_UNAVAILABLE"
                 message: "Data analitik bisnis saat ini belum tersedia"
 
+  /dashboard/summary:
+    get:
+      summary: Angka ringkasan dasbor pemantauan dengan filter tanggal dan kategori
+      description: |
+        Menghitung jumlah pesanan, pendapatan, unit disewa, alat terlaris, persentase stok sedang disewa,
+        utilisasi stok periode, tren, serta rekap pengeluaran dan laba operasional kotor langsung dari
+        basis data pada saat diminta. Definisi angka mengikuti `sabana-data/docs/integrasi_dasbor.md`.
+        Cache server 30 detik, dibersihkan setiap status pesanan berubah (header `X-Cache: HIT|MISS`).
+      operationId: getDashboardSummary
+      tags:
+        - Dashboard
+      x-feature: "DS 4"
+      x-subfeature: "4.1, 4.2, 6.2"
+      x-priority: "P2"
+      parameters:
+        - name: start
+          in: query
+          description: Tanggal awal (inklusif, menurut tanggal ambil pesanan). Bawaan `end` dikurangi 29 hari.
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-10-01"
+        - name: end
+          in: query
+          description: Tanggal akhir (inklusif). Bawaan hari ini WIB. Rentang maksimal 1.097 hari.
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-10-31"
+        - name: category_id
+          in: query
+          description: Filter `kategori.id_kategori`. Kosong berarti semua kategori.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          example: 8
+      responses:
+        "200":
+          description: Ringkasan dasbor. Rentang tanpa transaksi tetap 200 dengan angka 0.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    $ref: "#/components/schemas/DashboardSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: Kategori tidak ditemukan.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "CATEGORY_NOT_FOUND"
+                message: "Kategori dengan id 99 tidak ditemukan"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "503":
+          description: Basis data tidak dapat dihubungi.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+              example:
+                code: "DATABASE_UNAVAILABLE"
+                message: "Koneksi ke basis data gagal atau terputus"
+
   /public/items:
     get:
       summary: Katalog publik daftar alat sewa untuk pelanggan
@@ -4226,6 +4302,135 @@ components:
           type: string
           example: "Pertimbangkan menambah 5 unit tenda dome 4P baru menjelang musim libur akhir tahun."
 
+    DashboardSummary:
+      type: object
+      required: [filter, opsi_filter, ringkasan, pembanding, alat_terlaris, stok, tren, keuangan, sumber_data, dibuat_pada]
+      properties:
+        filter:
+          type: object
+          properties:
+            start: { type: string, format: date }
+            end: { type: string, format: date }
+            jumlah_hari: { type: integer }
+            kategori_id: { type: integer, nullable: true }
+            kategori_nama: { type: string, nullable: true }
+            granularitas_tren: { type: string, enum: [hari, pekan, bulan] }
+        opsi_filter:
+          type: object
+          properties:
+            kategori:
+              type: array
+              items:
+                type: object
+                properties:
+                  id: { type: integer }
+                  nama: { type: string }
+            rentang_data:
+              type: object
+              properties:
+                pesanan_awal: { type: string, format: date, nullable: true }
+                pesanan_akhir: { type: string, format: date, nullable: true }
+                pesanan_sah_akhir: { type: string, format: date, nullable: true }
+                pengeluaran_awal: { type: string, format: date, nullable: true }
+                pengeluaran_akhir: { type: string, format: date, nullable: true }
+        ringkasan:
+          type: object
+          description: Pesanan sah = DISIAPKAN, DIAMBIL, DIKEMBALIKAN. Pendapatan = pesanan DIKEMBALIKAN.
+          properties:
+            jumlah_pesanan: { type: integer }
+            pesanan_per_status:
+              type: object
+              properties:
+                DIAJUKAN: { type: integer }
+                DISIAPKAN: { type: integer }
+                DIAMBIL: { type: integer }
+                DIKEMBALIKAN: { type: integer }
+                BATAL: { type: integer }
+            tingkat_batal_persen: { type: number, nullable: true }
+            unit_disewa: { type: integer }
+            pendapatan: { type: number }
+            nilai_pesanan_berjalan: { type: number }
+            nilai_pesanan_batal: { type: number }
+            rata_nilai_pesanan: { type: number, nullable: true }
+            pelanggan_unik: { type: integer }
+        pembanding:
+          type: object
+          description: Periode dengan panjang sama tepat sebelum rentang terpilih.
+          properties:
+            start: { type: string, format: date }
+            end: { type: string, format: date }
+            jumlah_pesanan: { type: integer }
+            pendapatan: { type: number }
+            unit_disewa: { type: integer }
+            perubahan_persen:
+              type: object
+              properties:
+                jumlah_pesanan: { type: number, nullable: true }
+                pendapatan: { type: number, nullable: true }
+                unit_disewa: { type: number, nullable: true }
+        alat_terlaris:
+          type: array
+          maxItems: 5
+          items:
+            type: object
+            properties:
+              id_alat: { type: string }
+              nama_alat: { type: string }
+              kategori: { type: string }
+              unit_disewa: { type: integer }
+              jumlah_pesanan: { type: integer }
+              pendapatan: { type: number }
+        stok:
+          type: object
+          properties:
+            total_stok: { type: integer }
+            sedang_disewa: { type: integer, description: Unit pada pesanan DIAMBIL saat ini }
+            persen_sedang_disewa: { type: number, nullable: true }
+            disiapkan_untuk_diambil: { type: integer }
+            utilisasi_periode_persen: { type: number, nullable: true, description: Unit-hari tersewa dibagi stok-hari dalam rentang }
+            unit_hari_tersewa: { type: integer }
+            per_kategori:
+              type: array
+              items:
+                type: object
+                properties:
+                  id_kategori: { type: integer }
+                  kategori: { type: string }
+                  total_stok: { type: integer }
+                  sedang_disewa: { type: integer }
+                  disiapkan: { type: integer }
+                  persen_sedang_disewa: { type: number, nullable: true }
+            dihitung_pada: { type: string, format: date-time }
+        tren:
+          type: array
+          items:
+            type: object
+            properties:
+              periode: { type: string, description: "YYYY-MM-DD (hari/Senin pekan) atau YYYY-MM (bulan)" }
+              jumlah_pesanan: { type: integer }
+              pendapatan: { type: number }
+              pengeluaran: { type: number }
+        keuangan:
+          type: object
+          properties:
+            pendapatan: { type: number }
+            pengeluaran: { type: number }
+            jumlah_transaksi_pengeluaran: { type: integer }
+            pengeluaran_per_jenis:
+              type: array
+              items:
+                type: object
+                properties:
+                  jenis: { type: string, enum: [LAUNDRY, PERBAIKAN, PEMBELIAN_ALAT, OPERASIONAL, LAINNYA] }
+                  jumlah_transaksi: { type: integer }
+                  total: { type: number }
+                  porsi_persen: { type: number, nullable: true }
+            laba_operasional_kotor: { type: number, description: Pendapatan dikurangi pengeluaran; belum dikurangi gaji, sewa tempat, pajak, penyusutan }
+            rasio_biaya_persen: { type: number, nullable: true }
+            cakupan_pengeluaran: { type: string, enum: [semua, biaya_alat_kategori] }
+            catatan: { type: array, items: { type: string } }
+        sumber_data: { type: string, example: database }
+        dibuat_pada: { type: string, format: date-time }
     BusinessInsightData:
       type: object
       description: Kumpulan laporan insight bisnis analitik.
