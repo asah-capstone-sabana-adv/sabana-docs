@@ -1,13 +1,14 @@
 openapi: 3.0.3
 info:
   title: API Layanan AI Sabana Adventure
-  version: 0.5.0
+  version: 0.6.0
   description: |
     Spesifikasi REST API untuk Layanan AI Python (FastAPI / Uvicorn).
     Layanan ini bertugas melakukan ekstraksi entitas NLP dan pencocokan katalog alat luar ruang
     dari teks percakapan pelanggan. Layanan ini hanya dipanggil oleh backend dan tidak menulis ke database.
     Sejak 0.4.0 layanan ini juga menjawab pertanyaan pegawai tentang data operasional toko (asisten).
     Sejak 0.5.0 asisten juga memberi daftar anomali dan briefing pagi, serta membalas sapaan dan ucapan terima kasih.
+    Sejak 0.6.0 draf ekstraksi mengisi nomor telepon dan asal pelanggan, dan chat bebas (di luar format toko) dapat dibaca dengan bantuan LLM.
 
 servers:
   - url: http://localhost:8001
@@ -109,21 +110,28 @@ paths:
       summary: Ekstrak draf pesanan dari teks chat pelanggan
       description: |
         Menerima teks percakapan bebas dan snapshot katalog alat aktif dari backend Express.
-        Layanan AI mengekstrak nama penyewa, nomor telepon, tanggal mulai sewa, catatan,
+        Layanan AI mengekstrak nama penyewa, nomor telepon, asal pelanggan, tanggal mulai sewa, catatan,
         serta melakukan pencocokan nama alat terhadap katalog yang disertakan.
+
+        Chat berformat toko dibaca parser aturan. Chat bebas yang tidak terbaca parser dibaca LLM
+        (bila diaktifkan di layanan AI). Nama alat dari LLM tetap dicocokkan ke katalog oleh pencocok
+        yang sama, jadi aturan item_id dan candidates tidak berubah. Nomor telepon tidak pernah dikirim ke LLM.
 
         Aturan integrasi layanan AI:
         1. Nilai item_id pada draf hanya boleh berasal dari katalog yang dikirimkan, atau null jika pencocokan tidak yakin.
-        2. Field return_date selalu bernilai null (durasi yang disebut dimasukkan ke mentioned_duration_days).
+        2. Field return_date bernilai null kecuali chat bebas dibaca LLM dan tanggal kembali yang disebut masuk akal (tidak sebelum tanggal ambil). Durasi yang disebut dimasukkan ke mentioned_duration_days. Staf tetap mengonfirmasi tanggal kembali.
         3. Daftar candidates maksimal berisi 3 opsi alat dengan skor confidence 0.0 sampai 1.0.
         4. Teks chat mentah diproses langsung di memori dan tidak disimpan permanen maupun dilog.
         5. Field today (opsional) menjadi acuan tanggal relatif seperti "besok" atau "Jumat". Jika tidak dikirim, layanan AI memakai tanggal server di zona WIB (Asia/Jakarta).
         6. Jika jumlah alat tidak ditulis pelanggan, quantity bernilai null dan item diberi flag QUANTITY_MISSING. Layanan AI tidak menebak jumlah.
         7. Alasan sebuah item perlu dicek dijelaskan lewat flags pada item tersebut. Masalah tingkat draf (nama kosong, tanggal ambil di masa lalu, dan sebagainya) dijelaskan lewat warnings pada draf.
         8. Kode flags per item: LOW_CONFIDENCE, ITEM_NOT_FOUND, QUANTITY_MISSING, ATTRIBUTE_MISSING.
-        9. Kode warnings draf: NAME_MISSING, PICKUP_DATE_PAST, DURATION_UNCLEAR.
+        9. Kode warnings draf: NAME_MISSING, PICKUP_DATE_PAST, DURATION_UNCLEAR, LLM_SKIPPED, ITEMS_NOT_EXTRACTED. Dua kode terakhir hanya muncul bila LLM aktif di layanan AI. Frontend sebaiknya menampilkan label yang mudah dibaca, bukan kode mentah.
         10. Header X-Request-ID dikembalikan pada meta.request_id. Jika header tidak dikirim, layanan AI membuat id sendiri.
         11. Harga pada katalog tidak dipakai layanan AI untuk pencocokan.
+        12. customer_phone diisi nomor telepon Indonesia pertama di chat (awalan 08, 62, atau +62; 9 sampai 14 digit), dinormalkan ke awalan 08 tanpa spasi atau tanda hubung. Null bila tidak ada nomor.
+        13. customer_city diisi teks asal pelanggan seperti ditulis (misalnya "Solo" atau "Kab. Bantul"), dari baris berlabel Asal, Asal kota, atau Domisili, atau dari chat bebas yang dibaca LLM. Layanan AI tidak memetakan asal ke wilayah; backend atau frontend yang menentukan JOGJA atau LUAR_JOGJA.
+        14. meta.model bernilai "rule-parser+<versi pencocok>" bila draf dibaca parser, atau "llm-<model>+<versi pencocok>" bila dibaca LLM.
       operationId: extractOrder
       tags:
         - Extraction
@@ -180,6 +188,7 @@ paths:
                   draft:
                     customer_name: "Siti Rahma"
                     customer_phone: "089876543210"
+                    customer_city: "Solo"
                     pickup_date: "2026-11-29"
                     return_date: null
                     mentioned_duration_days: 3
@@ -854,8 +863,18 @@ components:
         customer_phone:
           type: string
           nullable: true
-          description: Nomor kontak WhatsApp penyewa.
+          description: |
+            Nomor WhatsApp atau HP penyewa, nomor Indonesia pertama di chat, dinormalkan ke awalan 08
+            tanpa spasi atau tanda hubung. Null bila chat tidak memuat nomor.
           example: "089876543210"
+        customer_city:
+          type: string
+          nullable: true
+          maxLength: 60
+          description: |
+            Asal kota atau daerah pelanggan seperti ditulis di chat (baris Asal, Asal kota, atau Domisili,
+            atau disebut di chat bebas). Tidak dipetakan ke JOGJA atau LUAR_JOGJA. Null bila tidak disebut.
+          example: "Solo"
         pickup_date:
           type: string
           format: date
@@ -866,7 +885,8 @@ components:
           type: string
           format: date
           nullable: true
-          description: Selalu null pada respon AI, diisi atau dikonfirmasi staf kasir.
+          description: |
+            Null kecuali chat bebas dibaca LLM dan menyebut tanggal kembali yang masuk akal. Tetap dikonfirmasi staf kasir.
           example: null
         mentioned_duration_days:
           type: integer
@@ -880,13 +900,18 @@ components:
           example: "Pelanggan menyebutkan sewa sampai 1 Desember"
         warnings:
           type: array
-          description: Kode masalah tingkat draf. Array kosong jika tidak ada.
           items:
             type: string
             enum:
               - NAME_MISSING
               - PICKUP_DATE_PAST
               - DURATION_UNCLEAR
+              - LLM_SKIPPED
+              - ITEMS_NOT_EXTRACTED
+          description: |
+            Kode masalah tingkat draf. Array kosong jika tidak ada.
+            LLM_SKIPPED: chat perlu dibaca LLM tetapi LLM dilewati, gagal, atau keluarannya ditolak; draf berasal dari parser saja.
+            ITEMS_NOT_EXTRACTED: semua tahap selesai dan tidak ada barang yang terbaca.
           example: []
         items:
           type: array

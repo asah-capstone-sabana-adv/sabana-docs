@@ -1425,6 +1425,7 @@ paths:
                   draft:
                     customer_name: "Siti Rahma"
                     customer_phone: "089876543210"
+                    customer_city: "Solo"
                     pickup_date: "2026-11-29"
                     return_date: null
                     mentioned_duration_days: 3
@@ -3611,8 +3612,15 @@ components:
         customer_phone:
           type: string
           nullable: true
-          description: Nomor kontak WhatsApp pelanggan yang terdeteksi.
+          description: Nomor WhatsApp atau HP pelanggan yang terdeteksi, dinormalkan ke awalan 08 tanpa spasi.
           example: "089876543210"
+        customer_city:
+          type: string
+          nullable: true
+          description: |
+            Asal kota atau daerah pelanggan seperti ditulis di chat (misalnya "Solo"). Belum dipetakan ke
+            JOGJA atau LUAR_JOGJA; isian asal pada formulir memakai teks ini.
+          example: "Solo"
         pickup_date:
           type: string
           format: date
@@ -3623,7 +3631,7 @@ components:
           type: string
           format: date
           nullable: true
-          description: Selalu null pada draf awal hasil AI, diisi atau dikonfirmasi staf kasir.
+          description: Null kecuali chat bebas dibaca LLM dan menyebut tanggal kembali yang masuk akal. Tetap dikonfirmasi staf kasir.
           example: null
         mentioned_duration_days:
           type: integer
@@ -3644,6 +3652,8 @@ components:
               - NAME_MISSING
               - PICKUP_DATE_PAST
               - DURATION_UNCLEAR
+              - LLM_SKIPPED
+              - ITEMS_NOT_EXTRACTED
           example: []
         items:
           type: array
