@@ -1,12 +1,13 @@
 openapi: 3.0.3
 info:
   title: API Layanan AI Sabana Adventure
-  version: 0.4.0
+  version: 0.5.0
   description: |
     Spesifikasi REST API untuk Layanan AI Python (FastAPI / Uvicorn).
     Layanan ini bertugas melakukan ekstraksi entitas NLP dan pencocokan katalog alat luar ruang
     dari teks percakapan pelanggan. Layanan ini hanya dipanggil oleh backend dan tidak menulis ke database.
     Sejak 0.4.0 layanan ini juga menjawab pertanyaan pegawai tentang data operasional toko (asisten).
+    Sejak 0.5.0 asisten juga memberi daftar anomali dan briefing pagi, serta membalas sapaan dan ucapan terima kasih.
 
 servers:
   - url: http://localhost:8001
@@ -321,6 +322,11 @@ paths:
         Fungsi MVP: `cari_stok`, `info_alat`, `rekap_harian`, `cari_pesanan` (termasuk status jaminan,
         dapat dicari lewat kode resi, status, atau nama pelanggan). Pertanyaan di luar fungsi itu dijawab `rejected`.
 
+        Fungsi operasional (sejak 0.5.0): `daftar_anomali` (hal yang perlu dicek hari ini: pesanan terlambat kembali,
+        pesanan yang sudah lewat jadwal ambil, dan stok yang jumlah kondisinya tidak konsisten) dan `briefing` (rekap hari
+        ini ditambah daftar anomali). Keduanya dipilih aturan kata kunci sebelum model router, misalnya "briefing pagi",
+        "ada yang janggal hari ini", "anomali", "ada masalah apa hari ini".
+
         Aturan integrasi:
         1. Autentikasi memakai dua header. `X-API-Key` mengotorisasi backend ke layanan AI. `Authorization: Bearer <token turunan>` adalah token pendek yang dibuat backend per pertanyaan (umur 60 detik, cakupan `assistant:read`, `sub` = pegawai). Backend membatasi token ini ke `GET` pada `/items`, `/orders`, dan `/recaps`. Layanan AI meneruskan token ini ke route tersebut tanpa memverifikasi, tidak menyimpan, tidak mencatatnya ke log, dan tidak mengirimnya ke LLM.
         2. Hasil bisnis dikembalikan dengan HTTP 200 dan `status`: `answered`, `clarify`, `rejected`, atau `error`. Penolakan (`rejected`) adalah jawaban asisten, bukan galat HTTP. `error` dipakai bila route baca backend gagal atau terlambat. Galat transport memakai kode HTTP: 401, 422, 503, 504.
@@ -329,10 +335,13 @@ paths:
         5. `options` berisi tombol pilihan untuk `clarify`. Bila tombol diketuk, backend mengirim `options[].query` sebagai pertanyaan baru. Tidak ada riwayat percakapan di MVP.
         6. Untuk `cari_stok` dan `info_alat`, nama alat yang ambigu menampilkan semua kandidat (maksimal 3) sebagai baris data. `clarify` hanya dipakai bila kandidat tidak ada atau terlalu lemah. Satu pertanyaan menampilkan maksimal 5 alat, termasuk kandidat. Bila lebih, 5 alat pertama dijawab dan `answer` ditambah satu kalimat yang menyebut alat yang belum dicek.
         7. `cari_stok` dan `info_alat` selalu dijawab dari templat (`meta.answered_by` = `template`).
-        8. `meta.function` dan `meta.args` diisi backend ke riwayat pertanyaan. Keduanya null bila pertanyaan ditolak sebelum fungsi dipilih.
+        8. `meta.function` dan `meta.args` diisi backend ke riwayat pertanyaan. Bila pertanyaan ditolak atau dijawab sebelum fungsi dipilih, `meta.function` null dan `meta.args` kosong (`{}`).
         9. Header `X-Request-ID` dikembalikan pada `meta.request_id`. Jika header tidak dikirim, layanan AI membuat id sendiri. Backend memakai id ini untuk tombol umpan balik Benar dan Salah.
         10. Teks pertanyaan diproses di memori dan tidak dicatat ke log.
         11. Batas waktu: backend menunggu maksimal 15 detik. Layanan AI menjawab dalam 8 sampai 10 detik; bila LLM lambat atau kuota habis, jawaban dari templat.
+        12. `daftar_anomali` dan `briefing` selalu dijawab dari templat, dengan `meta.args` kosong (`{}`). Kartu `daftar_anomali` berisi satu baris per anomali (`label`: kode pesanan atau nama alat, `value`: keterangan), urut dari yang paling perlu dicek. Kartu `briefing` berisi baris anomali lebih dulu, lalu pesanan rekap hari ini yang belum tampil sebagai anomali. Bila tidak ada yang perlu dicek, `status` tetap `answered` dengan kartu tanpa baris.
+        13. `meta.router_confidence` null bila keputusan diambil aturan, bukan model: perintah tulis atau di luar fungsi yang ditolak, kode pesanan, kata kunci `daftar_anomali` dan `briefing`, serta sapaan dan ucapan terima kasih.
+        14. Pesan yang hanya berisi sapaan ("halo", "selamat pagi") dijawab `clarify` dengan tombol awal di `options`. Pesan yang hanya berisi ucapan terima kasih ("makasih", "oke sip") dijawab `clarify` tanpa tombol. Sapaan atau terima kasih yang disertai pertanyaan diproses seperti pertanyaan biasa.
       operationId: askAssistant
       tags:
         - Assistant
@@ -495,6 +504,90 @@ paths:
                         item_ids: ["TND-03"]
                       answered_by: "template"
                       router_confidence: 0.94
+                anomaly_list:
+                  summary: Daftar anomali hari ini
+                  value:
+                    status: "answered"
+                    answer: "Ada 3 hal yang perlu dicek: 1 terlambat kembali, 1 belum diambil, 1 stok tidak konsisten."
+                    data:
+                      function: "daftar_anomali"
+                      as_of: "2026-12-02T01:15:00Z"
+                      rows:
+                        - label: "ORD-202612-0004"
+                          value: "terlambat 3 hari"
+                        - label: "Tenda Dome Kapasitas 4"
+                          value: "unit dalam kondisi khusus 6, melebihi total 5"
+                        - label: "ORD-202612-0007"
+                          value: "sudah disiapkan, belum diambil 1 hari"
+                      total_rows: 3
+                      truncated: false
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "daftar_anomali"
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: null
+                briefing:
+                  summary: Briefing pagi, anomali lalu rekap hari ini
+                  value:
+                    status: "answered"
+                    answer: "Rekap hari ini: 1 pesanan perlu disiapkan, 1 sudah diambil, 0 dijadwalkan kembali. Ada 3 hal yang perlu dicek: 1 terlambat kembali, 1 belum diambil, 1 stok tidak konsisten."
+                    data:
+                      function: "briefing"
+                      as_of: "2026-12-02T01:15:00Z"
+                      rows:
+                        - label: "ORD-202612-0004"
+                          value: "terlambat 3 hari"
+                        - label: "Tenda Dome Kapasitas 4"
+                          value: "unit dalam kondisi khusus 6, melebihi total 5"
+                        - label: "ORD-202612-0007"
+                          value: "sudah disiapkan, belum diambil 1 hari"
+                        - label: "Zulaikha P. · ORD-202612-0010"
+                          value: "disiapkan · ambil 2 Des"
+                        - label: "Budi S. · ORD-202612-0011"
+                          value: "sudah diambil · kembali 5 Des"
+                      total_rows: 5
+                      truncated: false
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: "briefing"
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: null
+                greeting:
+                  summary: Pesan hanya berisi sapaan
+                  value:
+                    status: "clarify"
+                    answer: "Halo! Asisten bisa cek stok, harga sewa, pesanan, rekap harian, dan briefing. Mau mulai dari mana?"
+                    data: null
+                    options:
+                      - label: "Rekap hari ini"
+                        query: "rekap hari ini"
+                      - label: "Briefing pagi"
+                        query: "Briefing pagi"
+                      - label: "Ada yang janggal?"
+                        query: "ada yang janggal hari ini"
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: null
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: null
+                thanks:
+                  summary: Pesan hanya berisi ucapan terima kasih
+                  value:
+                    status: "clarify"
+                    answer: "Senang bisa membantu. Kalau ada yang mau dicek lagi, tanya saja."
+                    data: null
+                    options: []
+                    meta:
+                      request_id: "c3b87932-1e96-4f81-8b09-b4b10492cb37"
+                      function: null
+                      args: {}
+                      answered_by: "template"
+                      router_confidence: null
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -970,8 +1063,8 @@ components:
 
     AssistantFunction:
       type: string
-      enum: [cari_stok, info_alat, rekap_harian, cari_pesanan]
-      description: Fungsi baca yang dipilih router.
+      enum: [cari_stok, info_alat, rekap_harian, cari_pesanan, daftar_anomali, briefing]
+      description: Fungsi baca yang dipilih router atau aturan kata kunci (`daftar_anomali` dan `briefing` sejak 0.5.0).
 
     AnsweredBy:
       type: string
@@ -1097,7 +1190,7 @@ components:
           allOf:
             - $ref: "#/components/schemas/AssistantFunction"
           nullable: true
-          description: Fungsi yang dipilih. Null bila pertanyaan ditolak atau ragu sebelum fungsi dipilih.
+          description: Fungsi yang dipilih. Null bila pertanyaan ditolak, ragu, atau berupa sapaan dan ucapan terima kasih.
         args:
           type: object
           additionalProperties: true
@@ -1112,7 +1205,7 @@ components:
           minimum: 0
           maximum: 1
           nullable: true
-          description: Keyakinan router untuk fungsi terpilih. Null bila tidak ada.
+          description: Keyakinan model router untuk fungsi terpilih. Null bila keputusan diambil aturan (lihat aturan 13), bukan model.
           example: 0.94
 
     AskResponse:
