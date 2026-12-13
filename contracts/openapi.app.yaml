@@ -3696,7 +3696,7 @@ components:
         function_hint:
           type: string
           nullable: true
-          enum: [cari_stok, info_alat, rekap_harian, cari_pesanan, daftar_anomali, briefing, null]
+          enum: [cari_stok, info_alat, rekap_harian, cari_pesanan, daftar_anomali, briefing, kondisi_stok, null]
           description: Opsional, disiapkan untuk post-MVP. Layanan AI belum mengirim field ini di MVP.
           example: "cari_stok"
 
@@ -3759,6 +3759,7 @@ components:
             - cari_pesanan
             - daftar_anomali
             - briefing
+            - kondisi_stok
           example: "cari_stok"
         as_of:
           type: string
