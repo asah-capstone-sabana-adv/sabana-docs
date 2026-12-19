@@ -1,9 +1,9 @@
 [submodule "web"]
-	path = web
+	path = sabana-web
 	url = https://github.com/asah-capstone-sabana-adv/sabana-web.git
 [submodule "data"]
-	path = data
+	path = sabana-data
 	url = https://github.com/asah-capstone-sabana-adv/sabana-data.git
 [submodule "ai"]
-	path = ai
+	path = sabana-ai
 	url = https://github.com/asah-capstone-sabana-adv/sabana-ai.git
