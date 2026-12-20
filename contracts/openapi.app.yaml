@@ -2,6 +2,7 @@ openapi: 3.0.3
 info:
   title: API Admin Dashboard Sabana Adventure Jombor
   version: 0.2.0
+  version: 0.3.0
   description: |
     Spesifikasi REST API untuk Backend Express Admin Dashboard Sabana Adventure Jombor (Capstone Asah 2026, Tim A26-CS204).
     Dokumen ini dirancang berdasarkan skema basis data Entitas Relasional Database yang telah dibuat oleh Tim Data Science.
@@ -39,8 +40,12 @@ tags:
     description: Ekspor data pesanan sewa teranonimkan untuk analisis tim Data Science.
   - name: Insights
     description: Penyajian insight bisnis berbasis data yang dihasilkan oleh tim Data Science.
+  - name: Dashboard
+    description: Dasbor pemantauan bisnis real-time dari TiDB Cloud dan ekspor laporan keuangan PDF.
   - name: PublicCatalog
     description: Akses katalog alat publik dan pengajuan pesanan mandiri oleh pelanggan.
+  - name: Telegram
+    description: Integrasi kanal Bot Telegram UMKM (notifikasi pesanan, briefing harian, dan webhook dua arah ke Gen AI).
 
 security:
   - bearerAuth: []
@@ -2541,6 +2546,323 @@ paths:
         "429":
           $ref: "#/components/responses/RateLimited"
 
+  /dashboard/summary:
+    get:
+      summary: Ringkasan dasbor pemantauan bisnis dan keuangan
+      description: |
+        Menghitung indikator pemantauan bisnis langsung dari basis data TiDB Cloud berdasarkan filter rentang tanggal
+        dan kategori alat: jumlah pesanan, pendapatan, alat terlaris, persentase stok sedang disewa, tren pendapatan vs pengeluaran,
+        dan rekap keuangan. Rentang maksimum 1097 hari.
+      operationId: getDashboardSummary
+      tags:
+        - Dashboard
+      x-feature: "Fitur 10"
+      x-subfeature: "10.2"
+      x-priority: "P1"
+      parameters:
+        - name: start
+          in: query
+          description: Tanggal awal rentang filter (YYYY-MM-DD, default 30 hari terakhir).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-01"
+        - name: end
+          in: query
+          description: Tanggal akhir rentang filter (YYYY-MM-DD).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-30"
+        - name: category_id
+          in: query
+          description: ID kategori alat untuk menyaring stok, pendapatan, dan pengeluaran kategori tertentu.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        "200":
+          description: Data ringkasan dasbor pemantauan bisnis berhasil dihitung.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /dashboard/financial-report.pdf:
+    get:
+      summary: Unduh Laporan Keuangan Sewa dalam format PDF
+      description: |
+        Menghasilkan dan mengunduh berkas PDF Laporan Keuangan Sewa (ringkasan, grafik, rincian per periode,
+        pendapatan per kategori, pengeluaran per jenis/kategori, dan daftar transaksi pengeluaran) sesuai filter aktif.
+      operationId: downloadFinancialReportPdf
+      tags:
+        - Dashboard
+      x-feature: "Fitur 10"
+      x-subfeature: "10.3"
+      x-priority: "P2"
+      parameters:
+        - name: start
+          in: query
+          description: Tanggal awal rentang laporan (YYYY-MM-DD).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-01"
+        - name: end
+          in: query
+          description: Tanggal akhir rentang laporan (YYYY-MM-DD).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-11-30"
+        - name: category_id
+          in: query
+          description: ID kategori alat opsional.
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+          example: 1
+      responses:
+        "200":
+          description: Berkas PDF Laporan Keuangan Sewa berhasil dihasilkan.
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+
+  /integrations/telegram/status:
+    get:
+      summary: Cek status konfigurasi integrasi Bot Telegram
+      description: |
+        Memeriksa apakah token Bot Telegram, chat ID default, dan secret token webhook telah dikonfigurasi di server.
+      operationId: getTelegramStatus
+      tags:
+        - Telegram
+      x-feature: "Fitur 15"
+      x-subfeature: "15.1"
+      x-priority: "P2"
+      responses:
+        "200":
+          description: Status konfigurasi Telegram berhasil diambil.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - data
+                properties:
+                  data:
+                    type: object
+                    required:
+                      - configured
+                      - bot_token_configured
+                      - webhook_secret_configured
+                    properties:
+                      configured:
+                        type: boolean
+                        example: true
+                      bot_token_configured:
+                        type: boolean
+                        example: true
+                      webhook_secret_configured:
+                        type: boolean
+                        example: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /integrations/telegram/daily-briefing:
+    post:
+      summary: Kirim ringkasan operasional pagi (daily briefing) ke Telegram
+      description: |
+        Menyusun rekap harian operasional (perlu disiapkan, diambil, kembali, terlambat, dan stok menipis <= 2 unit)
+        lalu mengirimkannya ke grup/chat Telegram yang dikonfigurasi. Mendukung autentikasi Bearer JWT atau header `X-API-Key`
+        (`TELEGRAM_CRON_SECRET` / `EXPORT_API_KEY`) untuk pemicuan terjadwal via cron job.
+      operationId: triggerTelegramDailyBriefing
+      tags:
+        - Telegram
+      x-feature: "Fitur 15"
+      x-subfeature: "15.2"
+      x-priority: "P2"
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      parameters:
+        - name: date
+          in: query
+          description: Tanggal acuan briefing (YYYY-MM-DD, opsional, default hari ini WIB).
+          required: false
+          schema:
+            type: string
+            format: date
+          example: "2026-12-20"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                date:
+                  type: string
+                  format: date
+                  example: "2026-12-20"
+      responses:
+        "200":
+          description: Briefing harian berhasil disusun dan dikirim ke Telegram.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Briefing harian berhasil dikirim ke Telegram"
+                  data:
+                    type: object
+                    additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
+  /integrations/telegram/webhook:
+    post:
+      summary: Penerima webhook Bot Telegram interaktif (terhubung ke Gen AI)
+      description: |
+        Endpoint penerima update pesan masuk dari Telegram Bot API. Jika `TELEGRAM_WEBHOOK_SECRET` dikonfigurasi,
+        server memverifikasi header `X-Telegram-Bot-Api-Secret-Token`.
+        Mendukung perintah `/start`, `/help`, `/briefing`, `/ekstrak <teks chat min. 10 karakter>` (diteruskan ke
+        `POST /v1/extract-order` di `sabana-ai`), serta `/tanya <pertanyaan>` atau pesan teks bebas (diteruskan ke
+        `POST /v1/assistant/ask` di `sabana-ai`).
+      operationId: handleTelegramWebhook
+      tags:
+        - Telegram
+      x-feature: "Fitur 15"
+      x-subfeature: "15.3"
+      x-priority: "P2"
+      security:
+        - telegramWebhookSecret: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Payload Update standar dari Telegram Bot API.
+              additionalProperties: true
+      responses:
+        "200":
+          description: Update webhook diproses (selalu mengembalikan 200 untuk mencegah retry loop Telegram).
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - ok
+                  - data
+                properties:
+                  ok:
+                    type: boolean
+                    example: true
+                  data:
+                    type: object
+                    additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+
+  /integrations/telegram/webhook/setup:
+    post:
+      summary: Daftarkan URL webhook HTTPS ke Telegram Bot API
+      description: |
+        Mendaftarkan URL webhook HTTPS backend ke Telegram Bot API (`setWebhook`) dan secara otomatis menyertakan
+        `secret_token` bila `TELEGRAM_WEBHOOK_SECRET` dikonfigurasi di server.
+      operationId: setupTelegramWebhook
+      tags:
+        - Telegram
+      x-feature: "Fitur 15"
+      x-subfeature: "15.4"
+      x-priority: "P2"
+      security:
+        - bearerAuth: []
+        - apiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - url
+              properties:
+                url:
+                  type: string
+                  format: uri
+                  example: "https://sabana-backend-6g1z.onrender.com/api/v1/integrations/telegram/webhook"
+      responses:
+        "200":
+          description: Webhook Telegram berhasil didaftarkan.
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - message
+                  - data
+                properties:
+                  message:
+                    type: string
+                    example: "Webhook was set"
+                  data:
+                    type: object
+                    properties:
+                      ok:
+                        type: boolean
+                        example: true
+                      description:
+                        type: string
+                        example: "Webhook was set"
+                      webhook_url:
+                        type: string
+                        example: "https://sabana-backend-6g1z.onrender.com/api/v1/integrations/telegram/webhook"
+                      secret_protected:
+                        type: boolean
+                        example: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -2557,6 +2879,13 @@ components:
       description: |
         Autentikasi API Key melalui header X-API-Key: <API_KEY> untuk integrasi terproteksi khusus
         (misalnya endpoint ekspor data pesanan anonim ke tim Data Science).
+        (misalnya endpoint ekspor data pesanan anonim ke tim Data Science dan cron briefing Telegram).
+    telegramWebhookSecret:
+      type: apiKey
+      in: header
+      name: X-Telegram-Bot-Api-Secret-Token
+      description: |
+        Token rahasia verifikasi permintaan webhook resmi dari server Telegram Bot API.
 
   parameters:
     page:
@@ -4242,6 +4571,7 @@ components:
     BusinessInsightData:
       type: object
       description: Kumpulan laporan insight bisnis analitik.
+      description: Kumpulan laporan insight bisnis analitik beserta data ramalan 4 pekan dan rekap pendapatan dari Data Science.
       required:
         - period
         - generated_at
@@ -4254,10 +4584,23 @@ components:
           type: string
           format: date-time
           example: "2026-11-29T00:00:00Z"
+        data_source:
+          type: string
+          example: "sintetis"
         insights:
           type: array
           items:
             $ref: "#/components/schemas/InsightItem"
+        forecast:
+          type: object
+          nullable: true
+          description: Data ramalan kebutuhan unit dan pendapatan 4 pekan dari `forecast.json`.
+          additionalProperties: true
+        revenue_recap:
+          type: object
+          nullable: true
+          description: Ringkasan rekap pendapatan dari `ringkasan_rekap_pendapatan.json`.
+          additionalProperties: true
 
     PublicItem:
       type: object
