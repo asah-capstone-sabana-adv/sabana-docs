@@ -5,6 +5,7 @@ Dokumen induk proyek **Sabana Adventure Jombor**: deskripsi proyek, kontrak API 
 ## Daftar Isi
 
 - [Tentang Proyek](#tentang-proyek)
+- [Diagram Sistem](#diagram-sistem)
 - [Repositori Layanan](#repositori-layanan)
 - [Struktur Berkas](#struktur-berkas)
 - [Mengunduh Beserta Submodule](#mengunduh-beserta-submodule)
@@ -31,6 +32,184 @@ Tim membangun aplikasi web ramah ponsel (**PWA**) untuk menyatukan pencatatan se
 ### Pengujian & Batasan
 
 Pengujian internal dan otomatis (**150 unit test frontend** dan **71 unit test backend**) membuktikan alur utama berjalan baik, input salah ditolak dengan jelas, dan form manual tetap berfungsi saat layanan AI terkendala. Pengujian masih memakai katalog UMKM dan data transaksi simulasi. Aplikasi diharapkan mempersingkat pencatatan menjadi satu kali input, tetapi penghematan waktu riil belum diukur di operasional toko.
+
+---
+
+## Diagram Sistem
+
+### Gambaran umum
+
+Frontend hanya berbicara ke backend, dan hanya backend yang memanggil layanan AI. Layanan AI tidak menulis ke database; data toko dibaca lewat API backend dengan token asisten berumur pendek.
+
+```mermaid
+flowchart LR
+    PEL(["Pelanggan"])
+    PEG(["Pegawai toko"])
+
+    subgraph WEB["sabana-web (Full-Stack)"]
+        KAT["Katalog publik<br/>pilih alat, checkout, cek resi"]
+        PAN["Panel pegawai (PWA)<br/>pesanan, stok, overview,<br/>ekstraksi chat, Asisten AI"]
+        BOT["Bot Telegram<br/>notifikasi, ringkasan pagi,<br/>/tanya, /ekstrak"]
+        BE["Backend REST API<br/>(Express, JWT)"]
+    end
+
+    DB[("Database<br/>(TiDB Cloud)")]
+
+    subgraph AI["sabana-ai (Gen AI)"]
+        EKS["Ekstraksi chat WhatsApp<br/>menjadi draf pesanan"]
+        AST["Asisten AI operasional<br/>hanya membaca data"]
+    end
+
+    LLM[("Penyedia LLM<br/>Cloudflare Workers AI, Groq")]
+
+    subgraph DS["sabana-data (Data Science)"]
+        DSO["Master katalog, rancangan database,<br/>analisis pesanan, prediksi permintaan"]
+    end
+
+    PEL --> KAT
+    PEG --> PAN
+    PEG --> BOT
+    KAT --> BE
+    PAN --> BE
+    BOT --> BE
+    BE <--> DB
+    BE -- "chat + katalog" --> EKS
+    BE -- "pertanyaan + katalog + token asisten" --> AST
+    AST -- "baca stok, pesanan, rekap" --> BE
+    EKS --> LLM
+    AST --> LLM
+    DSO -- "master katalog, hasil ramalan" --> BE
+    DB -. "data pesanan untuk analisis" .-> DSO
+```
+
+### Panel pegawai
+
+Status pesanan mengubah stok, dan overview serta Asisten AI membaca keduanya.
+
+```mermaid
+flowchart TD
+    subgraph MASUK["Pesanan masuk"]
+        K["Form di katalog<br/>pelanggan sendiri"]
+        E["Ekstraksi chat WA<br/>tempel chat, AI menyusun draf,<br/>pegawai cek dan koreksi"]
+        W["Walk-in<br/>pegawai memilih alat"]
+    end
+
+    subgraph PESANAN["Manajemen pesanan (lima status)"]
+        S1["DIAJUKAN<br/>stok tidak berubah"]
+        S2["DISIAPKAN<br/>Ready ke Disiapkan"]
+        S3["DIAMBIL<br/>pembayaran dicatat"]
+        S4["DIKEMBALIKAN<br/>kondisi per barang diisi"]
+        S5["BATAL"]
+    end
+
+    K --> S1
+    E --> S1
+    W --> S1
+    S1 --> S2
+    S2 --> S3
+    S1 -- "walk-in langsung diambil" --> S3
+    S3 --> S4
+    S1 --> S5
+    S2 --> S5
+
+    subgraph STOK["Manajemen stok alat"]
+        R["Ready<br/>siap disewa"]
+        KT["Kotor"] --> CC["Dicuci"]
+        RS["Rusak"] --> PB["Diperbaiki"]
+        AF["Afkir<br/>total aset berkurang"]
+    end
+
+    S4 -- "baik" --> R
+    S4 -- "kotor" --> KT
+    S4 -- "rusak" --> RS
+    CC -- "selesai" --> R
+    PB -- "selesai" --> R
+    RS -- "afkir" --> AF
+    PB -- "afkir" --> AF
+
+    subgraph BACA["Membaca data"]
+        OV["Overview<br/>master data, rekap harian,<br/>business insight"]
+        AS["Asisten AI operasional<br/>stok, tarif, rekap, pesanan, kondisi alat,<br/>anomali, briefing, alat alternatif"]
+    end
+
+    PESANAN -.-> OV
+    STOK -.-> OV
+    PESANAN -.-> AS
+    STOK -.-> AS
+```
+
+Perpindahan antarkondisi stok (Kotor ke Dicuci ke Ready, Rusak ke Diperbaiki ke Ready atau Afkir) dilakukan pegawai lewat menu Update barang. Asisten AI hanya membaca data dan menolak perintah mengubah data; asisten juga bisa ditanya lewat Bot Telegram.
+
+### Katalog pelanggan
+
+Pelanggan memesan lewat katalog dan bisa memeriksa statusnya dengan kode resi.
+
+```mermaid
+flowchart TD
+    A(["Pelanggan membuka katalog"])
+    A -- "memesan alat" --> B["Pilih item di katalog alat"]
+    B --> C["Pilih ukuran atau warna (jika ada)"]
+    C --> D["Cek ketersediaan alat<br/>dari stok saat ini"]
+    D --> T{"Tersedia?"}
+    T -- "tidak" --> B
+    T -- "ya" --> E["Keranjang checkout"]
+    E --> F["Isi data pesanan<br/>nama, WhatsApp, asal, tanggal sewa, jaminan"]
+    F --> G["Ajukan booking"]
+    G --> H["Pesanan berstatus DIAJUKAN<br/>kode resi dibuat"]
+    H -.-> P["Pegawai menerima pesanan<br/>di panel pegawai"]
+    A -- "cek booking" --> I["Input kode resi"]
+    H -. "kode resi" .-> I
+    I --> J["Resi tampil<br/>nama pemesan, tanggal sewa,<br/>daftar alat, status terbaru"]
+```
+
+### Rancangan sistem (deployment)
+
+Tempat setiap komponen berjalan dan jalur komunikasinya.
+
+```mermaid
+flowchart LR
+    subgraph KLIEN["Perangkat pengguna"]
+        BR["Browser / PWA<br/>pelanggan dan pegawai"]
+        TGU["Aplikasi Telegram<br/>grup pegawai"]
+    end
+
+    subgraph VERCEL["Vercel"]
+        FE["Frontend<br/>React, TypeScript, Vite, Tailwind"]
+    end
+
+    subgraph RENDER["Render"]
+        BE["Backend REST API /api/v1<br/>Express, validasi Joi, JWT,<br/>rate limiting, cache TTL"]
+        AISVC["Layanan AI<br/>FastAPI: ekstraksi chat,<br/>Asisten AI operasional"]
+    end
+
+    DB[("TiDB Cloud<br/>pesanan, stok, kondisi,<br/>riwayat status")]
+    TGAPI["Telegram Bot API"]
+    CRON["Penjadwal eksternal<br/>ringkasan pagi"]
+    LLM[("Cloudflare Workers AI, Groq<br/>LLM lewat API")]
+    LF[("Langfuse<br/>tracing layanan AI")]
+
+    subgraph GH["GitHub"]
+        REPO["Repositori sabana-web, sabana-ai,<br/>sabana-data, sabana-docs"]
+        CI["GitHub Actions<br/>lint, unit test, smoke test"]
+    end
+
+    BR -- "HTTPS" --> FE
+    FE -- "REST + JWT" --> BE
+    TGU <--> TGAPI
+    TGAPI -- "webhook" --> BE
+    BE -- "kirim pesan" --> TGAPI
+    CRON -- "POST daily-briefing + secret" --> BE
+    BE <--> DB
+    BE -- "REST + X-API-Key<br/>+ token asisten" --> AISVC
+    AISVC -- "baca data (token asisten)" --> BE
+    AISVC --> LLM
+    AISVC -.-> LF
+    REPO --> CI
+    REPO -. "deploy otomatis dari main" .-> VERCEL
+    REPO -. "deploy otomatis dari main" .-> RENDER
+```
+
+Frontend hanya memanggil backend; kunci API layanan AI dan kredensial database hanya ada di server. Hasil Data Science (master katalog dan ramalan permintaan) masuk ke backend sebagai berkas di `integration/ds-outputs/` dan data di database.
 
 ---
 
