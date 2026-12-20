@@ -1,30 +1,50 @@
 # sabana-docs
 
-Dokumen induk proyek **Sabana Adventure Jombor**: deskripsi proyek, kontrak API bersama, hasil Data Science yang dipakai backend, dan tautan ke ketiga repositori layanan (sebagai submodule).
+Dokumen induk proyek **Sabana Adventure Jombor**: deskripsi proyek, kontrak API bersama, hasil Data Science yang dipakai backend, dan tautan ke ketiga repositori layanan (sebagai submodule Git).
+
+## Daftar Isi
+
+- [Tentang Proyek](#tentang-proyek)
+- [Repositori Layanan](#repositori-layanan)
+- [Struktur Berkas](#struktur-berkas)
+- [Mengunduh Beserta Submodule](#mengunduh-beserta-submodule)
+- [Mengemas Proyek (ZIP)](#mengemas-proyek-zip)
+- [Melihat dan Mencoba Kontrak API (Swagger UI)](#melihat-dan-mencoba-kontrak-api-swagger-ui)
+- [Hasil Data Science untuk Backend](#hasil-data-science-untuk-backend)
 
 ---
 
 ## Tentang Proyek
 
-Sabana Adventure Jombor adalah usaha penyewaan alat camping dan outdoor di Sleman yang menerima pesanan lewat WhatsApp Business dan pelanggan datang langsung. Sebelumnya, pegawai mencatat pesanan secara manual dua kali, dari chat ke buku booking lalu disalin ke nota kertas dua rangkap. Saat toko ramai, cara ini membuat balasan chat tertunda, jumlah barang rawan salah catat, dan rekap harian lambat ditelusuri. Pengguna utama solusi ini adalah pegawai toko.
+### Latar Belakang
 
-Tim membangun aplikasi web ramah ponsel (PWA) untuk menyatukan pencatatan sewa, stok, dan ringkasan bisnis. Anggota Full-Stack mengembangkan tampilan web dan API terpisah mencakup login pegawai, pesanan walk-in, alur lima status sewa beserta jenis kartu jaminan tanpa NIK atau foto, rekap harian, enam kondisi stok, katalog publik, ekspor PDF/Excel, serta integrasi Bot Telegram dua arah untuk notifikasi pesanan, ringkasan pagi, tanya Asisten AI, dan ekstraksi chat langsung. Anggota Gen AI membangun layanan ekstraksi chat WhatsApp menjadi draf pesanan siap cek serta Asisten AI operasional yang hanya membaca data. Anggota Data Science menyiapkan master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan.
+**Sabana Adventure Jombor** adalah usaha penyewaan alat camping dan outdoor di Sleman yang menerima pesanan lewat WhatsApp Business dan pelanggan datang langsung (*walk-in*). Sebelumnya, pegawai mencatat pesanan secara manual dua kali: dari chat ke buku booking lalu disalin ke nota kertas dua rangkap. Saat toko ramai, cara ini membuat balasan chat tertunda, jumlah barang rawan salah catat, dan rekap harian lambat ditelusuri. Pengguna utama solusi ini adalah pegawai toko.
 
-Pengujian internal dan otomatis (150 unit test frontend dan 71 unit test backend) membuktikan alur utama berjalan baik, input salah ditolak jelas, dan form manual tetap berfungsi saat layanan AI terkendala. Pengujian masih memakai katalog UMKM dan data transaksi simulasi. Aplikasi diharapkan mempersingkat pencatatan menjadi satu kali input, tetapi penghematan waktu riil belum diukur di operasional toko.
+### Solusi & Pembagian Peran
+
+Tim membangun aplikasi web ramah ponsel (**PWA**) untuk menyatukan pencatatan sewa, pengelolaan stok, dan ringkasan bisnis:
+
+- **Full-Stack (`sabana-web/`):** Mengembangkan tampilan web dan REST API terpisah mencakup login pegawai, pesanan walk-in, alur lima status sewa beserta jenis kartu jaminan tanpa NIK atau foto, rekap harian, enam kondisi stok, katalog publik, ekspor PDF/Excel, serta integrasi Bot Telegram dua arah untuk notifikasi pesanan, ringkasan pagi, tanya Asisten AI, dan ekstraksi chat langsung.
+- **Gen AI (`sabana-ai/`):** Membangun layanan ekstraksi chat WhatsApp menjadi draf pesanan siap cek serta Asisten AI operasional yang hanya membaca data (*read-only*).
+- **Data Science (`sabana-data/`):** Menyiapkan master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan.
+
+### Pengujian & Batasan
+
+Pengujian internal dan otomatis (**150 unit test frontend** dan **71 unit test backend**) membuktikan alur utama berjalan baik, input salah ditolak dengan jelas, dan form manual tetap berfungsi saat layanan AI terkendala. Pengujian masih memakai katalog UMKM dan data transaksi simulasi. Aplikasi diharapkan mempersingkat pencatatan menjadi satu kali input, tetapi penghematan waktu riil belum diukur di operasional toko.
 
 ---
 
-## Repositori
+## Repositori Layanan
 
 Ketiga layanan disertakan di repositori ini sebagai submodule Git.
 
-| Folder | Repositori | Isi | Tim |
-| --- | --- | --- | --- |
-| `sabana-web/` | [sabana-web](https://github.com/asah-capstone-sabana-adv/sabana-web) | Frontend PWA (React, TypeScript) dan backend REST API (Node.js, Express), termasuk Bot Telegram | Full-Stack |
-| `sabana-ai/` | [sabana-ai](https://github.com/asah-capstone-sabana-adv/sabana-ai) | Layanan AI (FastAPI): ekstraksi chat WhatsApp menjadi draf pesanan dan Asisten AI operasional | Gen AI |
-| `sabana-data/` | [sabana-data](https://github.com/asah-capstone-sabana-adv/sabana-data) | Master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan | Data Science |
+| Folder | Repositori | Isi | Tim | Dokumentasi Lokal |
+| --- | --- | --- | --- | --- |
+| `sabana-web/` | [sabana-web](https://github.com/asah-capstone-sabana-adv/sabana-web) | Frontend PWA (React, TypeScript) dan backend REST API (Node.js, Express), termasuk Bot Telegram | Full-Stack | [`sabana-web/README.md`](sabana-web/README.md) |
+| `sabana-ai/` | [sabana-ai](https://github.com/asah-capstone-sabana-adv/sabana-ai) | Layanan AI (FastAPI): ekstraksi chat WhatsApp menjadi draf pesanan dan Asisten AI operasional | Gen AI | [`sabana-ai/README_ID.md`](sabana-ai/README_ID.md) |
+| `sabana-data/` | [sabana-data](https://github.com/asah-capstone-sabana-adv/sabana-data) | Master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan | Data Science | [`sabana-data/README.md`](sabana-data/README.md) |
 
-Cara menjalankan setiap layanan ada di README masing-masing repositori.
+Cara instalasi dan menjalankan setiap layanan tersedia di README masing-masing repositori.
 
 ---
 
@@ -33,25 +53,27 @@ Cara menjalankan setiap layanan ada di README masing-masing repositori.
 ```text
 sabana-docs/
 ├── contracts/
-│   ├── openapi.app.yaml                  kontrak REST API backend (Express)
-│   ├── openapi.ai-service.yaml           kontrak layanan AI (FastAPI), versi 0.6.1
-│   └── proposal.assistant-read-routes.md usulan route baca backend untuk Asisten AI
+│   ├── openapi.app.yaml                  # Kontrak REST API backend (Express)
+│   ├── openapi.ai-service.yaml           # Kontrak layanan AI (FastAPI), versi 0.6.1
+│   └── proposal.assistant-read-routes.md # Usulan route baca backend untuk Asisten AI
 ├── integration/
-│   └── ds-outputs/                       hasil Data Science yang dibaca backend (ramalan permintaan)
-├── sabana-web/                           submodule
-├── sabana-ai/                            submodule
-└── sabana-data/                          submodule
+│   └── ds-outputs/                       # Hasil Data Science yang dibaca backend (ramalan permintaan)
+├── sabana-web/                           # Submodule Full-Stack
+├── sabana-ai/                            # Submodule Gen AI
+└── sabana-data/                          # Submodule Data Science
 ```
 
 ---
 
 ## Mengunduh Beserta Submodule
 
+Gunakan opsi `--recurse-submodules` agar ketiga repositori layanan ikut terunduh:
+
 ```bash
 git clone --recurse-submodules https://github.com/asah-capstone-sabana-adv/sabana-docs.git
 ```
 
-Bila sudah terlanjur di-clone tanpa submodule:
+Bila sudah terlanjur di-clone tanpa submodule, jalankan perintah berikut di dalam folder `sabana-docs`:
 
 ```bash
 git submodule update --init --recursive
@@ -61,12 +83,12 @@ git submodule update --init --recursive
 
 ## Mengemas Proyek (ZIP)
 
-Repositori ini hanya menyimpan **penunjuk commit** setiap submodule, bukan salinan kodenya. Karena itu ada dua hal yang perlu diperhatikan sebelum membuat ZIP:
+Repositori ini hanya menyimpan **penunjuk commit** setiap submodule, bukan salinan kodenya. Karena itu ada dua hal yang perlu diperhatikan sebelum membuat arsip ZIP:
 
 1. Penunjuk submodule harus diperbarui dulu ke versi terbaru setiap repositori layanan.
-2. Tombol **Download ZIP** di GitHub dan perintah `git archive` **tidak** menyertakan isi submodule; folder `sabana-web/`, `sabana-ai/`, dan `sabana-data/` akan kosong. Gunakan langkah di bawah.
+2. Tombol **Download ZIP** di GitHub dan perintah `git archive` **tidak** menyertakan isi submodule; folder `sabana-web/`, `sabana-ai/`, dan `sabana-data/` akan kosong. Ikuti langkah di bawah agar seluruh kode ikut terkemas.
 
-### Langkah 1: perbarui submodule ke versi terbaru
+### Langkah 1: Perbarui submodule ke versi terbaru
 
 Jalankan dari folder `sabana-docs` yang sudah di-clone:
 
@@ -80,11 +102,13 @@ git commit -m "chore: update submodules to latest main"
 git push
 ```
 
-Bila `git submodule status` tidak menunjukkan perubahan, semua submodule sudah terbaru dan langkah `add`, `commit`, dan `push` bisa dilewati.
+> **Catatan:** Bila `git submodule status` tidak menunjukkan perubahan (atau `git commit` menampilkan `nothing to commit, working tree clean`), semua submodule sudah terbaru dan langkah `add`, `commit`, serta `push` bisa dilewati.
 
-### Langkah 2: buat ZIP dari clone yang bersih
+### Langkah 2: Buat ZIP dari clone yang bersih
 
-Clone baru dipakai supaya berkas lokal (`.venv`, `node_modules`, `.env`) tidak ikut terkemas. Langkah 1 harus sudah ter-push, karena clone ini mengambil penunjuk submodule dari GitHub.
+Clone baru dipakai supaya berkas lokal (`.venv`, `node_modules`, `.env`) tidak ikut terkemas. Pastikan Langkah 1 sudah di-push karena clone ini mengambil penunjuk submodule dari GitHub.
+
+#### Linux / macOS (Bash)
 
 ```bash
 cd /tmp
@@ -96,15 +120,56 @@ zip -r sabana-docs.zip sabana-docs-export \
 
 Pola `-x` membuang folder `.git` repositori induk, berkas `.git` di dalam setiap submodule, dependensi, cache, dan berkas `.env`; berkas `.env.example` tetap ikut.
 
-Di Windows tanpa perintah `zip`, jalankan perintah `git clone` di atas, hapus folder `.git` dan berkas `.git` di setiap submodule, lalu kompres folder `sabana-docs-export` lewat menu **Send to > Compressed (zipped) folder**.
+#### Windows (PowerShell)
 
-### Langkah 3: periksa isi ZIP
+```powershell
+New-Item -ItemType Directory -Force -Path C:\tmp | Out-Null
+Set-Location C:\tmp
+if (Test-Path C:\tmp\sabana-docs-export) { Remove-Item -Recurse -Force C:\tmp\sabana-docs-export }
+
+git clone --recurse-submodules https://github.com/asah-capstone-sabana-adv/sabana-docs.git sabana-docs-export
+
+# Hapus folder .git induk dan berkas .git pada setiap submodule
+Remove-Item -Recurse -Force `
+  C:\tmp\sabana-docs-export\.git, `
+  C:\tmp\sabana-docs-export\sabana-ai\.git, `
+  C:\tmp\sabana-docs-export\sabana-data\.git, `
+  C:\tmp\sabana-docs-export\sabana-web\.git
+
+# Kompres menjadi file ZIP
+Compress-Archive -Path C:\tmp\sabana-docs-export -DestinationPath C:\tmp\sabana-docs.zip -Force
+```
+
+*(Alternatif di Windows: setelah langkah hapus `.git`, buka `C:\tmp` di File Explorer, klik kanan `sabana-docs-export`, lalu pilih **Compress to ZIP file** atau **Send to > Compressed (zipped) folder**.)*
+
+### Langkah 3: Periksa isi ZIP
+
+Pastikan ketiga submodule ikut terkemas dan tidak ada berkas `.env` maupun `.git` yang terbawa.
+
+#### Linux / macOS (Bash)
 
 ```bash
-unzip -l /tmp/sabana-docs.zip | grep -c "sabana-ai/app/"    # lebih dari 0: isi submodule ikut terkemas
-unzip -l /tmp/sabana-docs.zip | grep -c "sabana-web/"       # lebih dari 0
+unzip -l /tmp/sabana-docs.zip | grep -c "sabana-ai/app/"    # > 0: isi submodule ikut terkemas
+unzip -l /tmp/sabana-docs.zip | grep -c "sabana-web/"       # > 0
+unzip -l /tmp/sabana-docs.zip | grep -c "sabana-data/"      # > 0
 unzip -l /tmp/sabana-docs.zip | grep -E "/\.env$"           # harus kosong: tidak ada berkas .env
 ```
+
+#### Windows (PowerShell)
+
+```powershell
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$zip = [System.IO.Compression.ZipFile]::OpenRead("C:\tmp\sabana-docs.zip")
+$entries = $zip.Entries.FullName -replace '\\', '/'
+"sabana-ai/app/: "   + ($entries | Where-Object { $_ -like "*sabana-ai/app/*" }).Count
+"sabana-web/: "      + ($entries | Where-Object { $_ -like "*sabana-web/*" }).Count
+"sabana-data/: "     + ($entries | Where-Object { $_ -like "*sabana-data/*" }).Count
+"File .env: "        + ($entries | Where-Object { $_ -match "/\.env$" }).Count
+"File/folder .git: " + ($entries | Where-Object { $_ -match "/\.git(/|$)" }).Count
+$zip.Dispose()
+```
+
+Hasil yang diharapkan: jumlah untuk `sabana-ai/app/`, `sabana-web/`, dan `sabana-data/` semuanya **lebih dari 0**, sedangkan `File .env` dan `File/folder .git` bernilai **0**.
 
 ---
 
@@ -112,17 +177,15 @@ unzip -l /tmp/sabana-docs.zip | grep -E "/\.env$"           # harus kosong: tida
 
 Buka antarmuka interaktif di browser untuk melihat detail endpoint dan mencoba request:
 
-* **Kontrak backend Express:**
+- **Kontrak backend Express:**
   ```bash
   npx swagger-ui-watcher contracts/openapi.app.yaml
   ```
-
-* **Kontrak layanan AI:**
+- **Kontrak layanan AI:**
   ```bash
   npx swagger-ui-watcher contracts/openapi.ai-service.yaml
   ```
-
-* **Mock server lokal (Prism) untuk frontend:**
+- **Mock server lokal (Prism) untuk frontend:**
   ```bash
   npx @stoplight/prism-cli mock contracts/openapi.app.yaml -p 4010
   ```
@@ -133,4 +196,4 @@ Kedua berkas kontrak juga bisa dibuka langsung di [Swagger Editor](https://edito
 
 ## Hasil Data Science untuk Backend
 
-Folder `integration/ds-outputs/` berisi salinan hasil repositori `sabana-data` (ramalan permintaan 4 pekan dan model ramalannya) yang dibaca backend. Rinciannya ada di [`integration/ds-outputs/README.md`](integration/ds-outputs/README.md).
+Folder `integration/ds-outputs/` berisi salinan hasil repositori `sabana-data` (ramalan permintaan 4 pekan dan model ramalannya) yang dibaca backend. Rinciannya tersedia di [`integration/ds-outputs/README.md`](integration/ds-outputs/README.md).
