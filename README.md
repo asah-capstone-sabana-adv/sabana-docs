@@ -25,9 +25,9 @@ Dokumen induk proyek **Sabana Adventure Jombor**: deskripsi proyek, kontrak API 
 
 Tim membangun aplikasi web ramah ponsel (**PWA**) untuk menyatukan pencatatan sewa, pengelolaan stok, dan ringkasan bisnis:
 
-- **Full-Stack (`sabana-web/`):** Mengembangkan tampilan web dan REST API terpisah mencakup login pegawai, pesanan walk-in, alur lima status sewa beserta jenis kartu jaminan tanpa NIK atau foto, rekap harian, enam kondisi stok, katalog publik, ekspor PDF/Excel, serta integrasi Bot Telegram dua arah untuk notifikasi pesanan, ringkasan pagi, tanya Asisten AI, dan ekstraksi chat langsung.
-- **Gen AI (`sabana-ai/`):** Membangun layanan ekstraksi chat WhatsApp menjadi draf pesanan siap cek serta Asisten AI operasional yang hanya membaca data (*read-only*).
-- **Data Science (`sabana-data/`):** Menyiapkan master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan.
+- **Full-Stack ([`sabana-web`](https://github.com/asah-capstone-sabana-adv/sabana-web)):** Mengembangkan tampilan web dan REST API terpisah mencakup login pegawai, pesanan walk-in, alur lima status sewa beserta jenis kartu jaminan tanpa NIK atau foto, rekap harian, enam kondisi stok, katalog publik, ekspor PDF/Excel, serta integrasi Bot Telegram dua arah untuk notifikasi pesanan, ringkasan pagi, tanya Asisten AI, dan ekstraksi chat langsung.
+- **Gen AI ([`sabana-ai`](https://github.com/asah-capstone-sabana-adv/sabana-ai)):** Membangun layanan ekstraksi chat WhatsApp menjadi draf pesanan siap cek serta Asisten AI operasional yang hanya membaca data (*read-only*).
+- **Data Science ([`sabana-data`](https://github.com/asah-capstone-sabana-adv/sabana-data)):** Menyiapkan master katalog, rancangan basis data, analisis pesanan, dasbor bisnis, dan prediksi permintaan.
 
 ### Pengujian & Batasan
 
@@ -210,6 +210,128 @@ flowchart LR
 ```
 
 Frontend hanya memanggil backend; kunci API layanan AI dan kredensial database hanya ada di server. Hasil Data Science (master katalog dan ramalan permintaan) masuk ke backend sebagai berkas di `integration/ds-outputs/` dan data di database.
+
+### Rancangan basis data (ERD)
+
+Diturunkan dari skema database live ([`schema_database_sabana.sql`](https://github.com/asah-capstone-sabana-adv/sabana-data/blob/main/schema/schema_database_sabana.sql) di sabana-data): 13 tabel dan 9 foreign key. Garis putus-putus adalah relasi logis yang hanya dijaga index, tanpa foreign key constraint. `forecast_mingguan` berdiri sendiri dan diisi dari hasil ramalan Data Science. Atribut yang ditampilkan dibatasi pada kunci dan kolom utama; daftar kolom lengkap ada di [kamus data](https://github.com/asah-capstone-sabana-adv/sabana-data/blob/main/docs/kamus_data.md) repositori sabana-data.
+
+```mermaid
+erDiagram
+    kategori ||--o{ alat : "mengelompokkan"
+    pelanggan ||--o{ pesanan : "memesan"
+    pesanan ||--o{ item_pesanan : "berisi"
+    alat ||--o{ item_pesanan : "disewa sebagai"
+    pesanan ||--o{ jaminan : "dijamin dengan"
+    alat ||--o{ pengeluaran : "dikenai biaya"
+    alat ||--o{ rekap_harian_stok : "direkap harian"
+    pegawai ||--o{ riwayat_ekstraksi_ai : "menjalankan"
+    pesanan ||--o{ riwayat_ekstraksi_ai : "berasal dari"
+    pesanan ||..o{ riwayat_status : "riwayat status (index, tanpa FK)"
+    alat ||..o{ riwayat_kondisi_stok : "riwayat kondisi (index, tanpa FK)"
+
+    kategori {
+        int id_kategori PK
+        varchar nama_kategori
+    }
+    alat {
+        varchar id_alat PK
+        int id_kategori FK
+        varchar nama_alat
+        varchar kapasitas_unit
+        decimal harga_per_hari
+        decimal harga_3hari
+        int total_stok
+        int stok_tersedia
+        int stok_kotor
+        int stok_dicuci
+        int stok_rusak
+        int stok_diperbaiki
+        tinyint is_active
+    }
+    pelanggan {
+        varchar id_pelanggan PK
+        varchar nama_pelanggan
+        varchar no_whatsapp
+        enum asal_wilayah
+    }
+    pesanan {
+        varchar id_pesanan PK
+        varchar id_pelanggan FK
+        enum sumber_pesanan
+        datetime tanggal_booking
+        date tanggal_ambil
+        date tanggal_kembali
+        decimal total_biaya
+        enum metode_bayar
+        enum status_sewa
+    }
+    item_pesanan {
+        int id_item PK
+        varchar id_pesanan FK
+        varchar id_alat FK
+        int jumlah_sewa
+        varchar ukuran
+        decimal subtotal
+        int jumlah_kotor
+        int jumlah_rusak
+    }
+    jaminan {
+        int id_jaminan PK
+        varchar id_pesanan FK
+        enum jenis_identitas
+        enum status_titip
+    }
+    pengeluaran {
+        int id_pengeluaran PK
+        date tanggal
+        enum jenis
+        varchar id_alat FK
+        decimal nominal
+    }
+    rekap_harian_stok {
+        date tanggal PK
+        varchar id_alat PK, FK
+        int total_disewa
+        int sisa_stok
+    }
+    pegawai {
+        int id_pegawai PK
+        varchar email
+        varchar nama
+    }
+    riwayat_status {
+        int id_riwayat PK
+        varchar id_pesanan
+        varchar status
+        datetime changed_at
+        varchar changed_by
+    }
+    riwayat_kondisi_stok {
+        int id_riwayat PK
+        varchar id_alat
+        varchar from_condition
+        varchar to_condition
+        int quantity
+    }
+    riwayat_ekstraksi_ai {
+        int id_ekstraksi PK
+        varchar request_id
+        int id_pegawai FK
+        varchar id_pesanan FK
+        enum status
+        json extracted_draft
+        datetime created_at
+    }
+    forecast_mingguan {
+        int id_forecast PK
+        varchar model
+        date pekan_mulai
+        date pekan_selesai
+        decimal unit_ramalan
+        decimal pendapatan_ramalan
+        datetime dihitung_pada
+    }
+```
 
 ---
 
